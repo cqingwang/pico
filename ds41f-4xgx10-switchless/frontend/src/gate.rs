@@ -10,6 +10,7 @@
 use crate::engine::EngineClient;
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -36,6 +37,42 @@ struct State {
 pub struct Gate {
     st: Mutex<State>,
     hold: Duration,
+}
+
+/// Per-request timing counters for the metrics endpoint.
+#[derive(Default)]
+pub struct Metrics {
+    pub prompt_tokens: AtomicU64,
+    pub cached_prompt_tokens: AtomicU64,
+    pub generation_tokens: AtomicU64,
+    pub generation_tokens_running: AtomicU64,
+    pub prefill_us_total: AtomicU64,
+    pub ttft_us_total: AtomicU64,
+    pub latency_us_total: AtomicU64,
+    pub requests_completed: AtomicU64,
+    pub prefix_queries: AtomicU64,
+    pub prefix_hits: AtomicU64,
+}
+
+impl Metrics {
+    pub fn record(&self, cached: u32, prompt: usize, completion: usize, prefill_us: u64, ttft_us: u64, latency_us: u64) {
+        self.prompt_tokens.fetch_add(prompt as u64, Ordering::Relaxed);
+        self.cached_prompt_tokens.fetch_add(cached as u64, Ordering::Relaxed);
+        self.generation_tokens.fetch_add(completion as u64, Ordering::Relaxed);
+        self.generation_tokens_running.fetch_sub(completion as u64, Ordering::Relaxed);
+        self.prefill_us_total.fetch_add(prefill_us, Ordering::Relaxed);
+        self.ttft_us_total.fetch_add(ttft_us, Ordering::Relaxed);
+        self.latency_us_total.fetch_add(latency_us, Ordering::Relaxed);
+        self.requests_completed.fetch_add(1, Ordering::Relaxed);
+        self.prefix_queries.fetch_add(1, Ordering::Relaxed);
+        if cached > 0 {
+            self.prefix_hits.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    pub fn started(&self) {
+        self.generation_tokens_running.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 /// A request in flight: dropping it counts the request done.
@@ -179,6 +216,12 @@ impl Gate {
     /// Whether requests wait because the ring is lent (for /health).
     pub fn held(&self) -> bool {
         self.st.lock().unwrap().held.is_some()
+    }
+
+    /// Counts for the metrics endpoint: requests in flight and waiting.
+    pub fn counts(&self) -> (u32, u32) {
+        let s = self.st.lock().unwrap();
+        (s.in_flight, s.waiting)
     }
 
     /// One admin command: `status`, `hold IDLE_S` or `release`; its one-line answer.

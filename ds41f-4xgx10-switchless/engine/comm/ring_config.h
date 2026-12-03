@@ -11,7 +11,10 @@ namespace comm {
 
 constexpr int kRanks = 4;
 constexpr int kDomains = 2;
-constexpr int kSlowLink = 0;  // link i joins ranks i and i + 1; L0 (ranks 0 - 1) is 100G, the others 200G
+// Link i joins ranks i and i + 1. The site's four links are all 200G; kSlowLink
+// remains a compile-time knob for upstream's mixed-link hardware and must not
+// be inferred from the old L0=100G comment.
+constexpr int kSlowLink = -1;
 
 struct RankAddr {
   std::string name;                // RANK<r>_NAME: the box's name in logs

@@ -11,7 +11,12 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 SRC="$ROOT/ds41f-4xgx10-switchless"
 
-[ -f "$ROOT/.env" ] && source "$ROOT/.env"
+if [ -n "${ENV_FILE:-}" ] && [ -f "$ENV_FILE" ]; then
+  # shellcheck disable=SC1090
+  source "$ENV_FILE"
+elif [ -f "$ROOT/.env" ]; then
+  source "$ROOT/.env"
+fi
 
 PROFILE="${PROFILE:-max-speed}"
 MODEL_VARIANT="${MODEL_VARIANT:-official}"
@@ -20,9 +25,20 @@ LISTEN_ADDR="${LISTEN_ADDR:-127.0.0.1 0.0.0.0}"
 LISTEN_PORT="${LISTEN_PORT:-8888}"
 API_KEY_FILE="${API_KEY_FILE:-$HOME/api-key}"
 DATA_DIR="${DATA_DIR:-$HOME/dsgb10}"
+CHECKPOINT_DIR="${CHECKPOINT_DIR:-$DATA_DIR/ckpt-official}"
+PICO_ASSET_ROOT="${PICO_ASSET_ROOT:-$DATA_DIR/ckpt-ablit}"
+PICO_WEIGHTS_DIR="${PICO_WEIGHTS_DIR:-$PICO_ASSET_ROOT/weights}"
+PICO_ENGRAM_DIR="${PICO_ENGRAM_DIR:-${RUNTIME_ENGRAM_DIR:-$DATA_DIR/engram}}"
+PICO_DEFAULT_THINKING="${PICO_DEFAULT_THINKING:-0}"
+DSGB10_MAX_TOKENS="${DSGB10_MAX_TOKENS:-}"
+DSGB10_EFFORT="${DSGB10_EFFORT:-}"
+export SERVICE_DIR="${SERVICE_DIR:-$DATA_DIR/service}"
+export BIN_DIR="${BIN_DIR:-$PICO_WEIGHTS_DIR/../bin}"
+export LOG_DIR="${LOG_DIR:-$DATA_DIR/logs}"
+export RING_LOCK="${RING_LOCK:-$DATA_DIR/ring.lock}"
 FLEET_CONF="${FLEET_CONF:-$ROOT/fleet.conf}"
-USE_HAIRPIN="${USE_HAIRPIN:-1}"
-DRAFT_WEIGHTS_TEMPLATE="${DRAFT_WEIGHTS_TEMPLATE:-}"
+USE_HAIRPIN="${USE_HAIRPIN:-0}"
+DRAFT_WEIGHTS_TEMPLATE="${DRAFT_WEIGHTS_TEMPLATE:-${PICO_DRAFTER_TEMPLATE:-}}"
 CF_MLP_FILE="${CF_MLP_FILE:-$HOME/cfmlp_wave3.bin}"
 CF_MLP_LOSSLESS_FILE="${CF_MLP_LOSSLESS_FILE:-$HOME/cfmlp_cml.bin}"
 MAX_CTX="${MAX_CTX:-1048576}"
@@ -32,15 +48,19 @@ WIDE_ROWS="${WIDE_ROWS:-640}"
 ENABLE_VISION="${ENABLE_VISION:-0}"
 VISION_PORT="${VISION_PORT:-18950}"
 
-TOKENIZER="$DATA_DIR/ckpt-official/tokenizer.json"
-[ "$MODEL_VARIANT" = "abliterated" ] && [ -f "$DATA_DIR/ckpt-ablit/tokenizer.json" ] && TOKENIZER="$DATA_DIR/ckpt-ablit/tokenizer.json"
+TOKENIZER="$CHECKPOINT_DIR/tokenizer.json"
+if [ "$MODEL_VARIANT" = "abliterated" ] && [ -f "$PICO_ASSET_ROOT/checkpoint-view/tokenizer.json" ]; then
+  TOKENIZER="$PICO_ASSET_ROOT/checkpoint-view/tokenizer.json"
+fi
 
 export FLEET="$FLEET_CONF"
 test -f "$FLEET" || { echo "ERROR: Missing $FLEET (copy fleet.conf.example -> fleet.conf)"; exit 1; }
-test -x "$SRC/engine/build/server/dsgb10_rank" || { echo "ERROR: Missing dsgb10_rank (run ./build.sh)"; exit 1; }
-test -x "$SRC/frontend/target/release/dsfront" || { echo "ERROR: Missing dsfront (run ./build.sh)"; exit 1; }
-test -f "$DATA_DIR/weights/rank0.dsw" || { echo "ERROR: Missing rank0.dsw (run ./prepare-weights.sh)"; exit 1; }
-test -f "$DATA_DIR/engram/engram_hashmap.bin" || { echo "ERROR: Missing engram_hashmap.bin (run ./prepare-weights.sh)"; exit 1; }
+ENGINE_BIN="${DSGB10_BIN:-$SRC/engine/build/server/dsgb10_rank}"
+FRONT_BIN="${DSGB10_FRONT_BIN:-$SRC/frontend/target/release/dsfront}"
+test -x "$ENGINE_BIN" || { echo "ERROR: Missing dsgb10_rank at $ENGINE_BIN (run ./build.sh)"; exit 1; }
+test -x "$FRONT_BIN" || { echo "ERROR: Missing dsfront at $FRONT_BIN (run ./build.sh)"; exit 1; }
+test -f "$PICO_WEIGHTS_DIR/rank0.dsw" || { echo "ERROR: Missing rank0.dsw in $PICO_WEIGHTS_DIR"; exit 1; }
+test -f "$PICO_ENGRAM_DIR/engram_hashmap.bin" || { echo "ERROR: Missing engram_hashmap.bin in $PICO_ENGRAM_DIR"; exit 1; }
 test -f "$TOKENIZER" || { echo "ERROR: Missing tokenizer at $TOKENIZER"; exit 1; }
 test -s "$API_KEY_FILE" || { echo "ERROR: Missing API key at $API_KEY_FILE"; exit 1; }
 
@@ -73,10 +93,13 @@ if [ -n "$DRAFT_WEIGHTS_TEMPLATE" ]; then
   ARGS+=("--draft-weights" "$DRAFT_WEIGHTS_TEMPLATE")
 fi
 
-# Optional lossless ConnectX-7 hardware ASIC hairpin
-if [ "$USE_HAIRPIN" = "1" ]; then
-  ARGS+=("--setenv" "DSGB10_RING_DIRECT=3" "--setenv" "DSGB10_RING_RSBAL=1")
-fi
+# Pico uses its native relay communication over the same physical ring facts
+# consumed by christop. No Pico-specific host hairpin/profile is activated.
+[ "$USE_HAIRPIN" = "0" ] || {
+  echo "ERROR: Pico uses the christop-compatible relay ring mode; USE_HAIRPIN must be 0" >&2
+  exit 1
+}
+ARGS+=("--setenv" "DSGB10_RING_DIRECT=0" "--setenv" "DSGB10_RING_RSBAL=0")
 
 case "$PROFILE" in
   max-speed)
@@ -139,8 +162,11 @@ export DSGB10_PORT="$LISTEN_PORT"
 export DSGB10_KEY_FILE="$API_KEY_FILE"
 export DSGB10_ENGINE_ARGS="${ARGS[*]} ${PICO_EXTRA:-}"
 export DSGB10_FRONT_ARGS="--tokenizer $TOKENIZER --model-name $MODEL_NAME --encoding 1017 --prediction --max-image-rows-in-flight 40000"
+[ -n "$DSGB10_MAX_TOKENS" ] && DSGB10_FRONT_ARGS+=" --max-tokens $DSGB10_MAX_TOKENS"
+[ -n "$DSGB10_EFFORT" ] && DSGB10_FRONT_ARGS+=" --effort $DSGB10_EFFORT"
+if [ "$PICO_DEFAULT_THINKING" = "1" ]; then DSGB10_FRONT_ARGS+=" --thinking"; else DSGB10_FRONT_ARGS+=" --no-thinking"; fi
 [ "$ENABLE_VISION" = "1" ] && DSGB10_FRONT_ARGS="$DSGB10_FRONT_ARGS --vision-addr 127.0.0.1:$VISION_PORT"
 
-echo "Starting Pico v2 (spark-max) | profile=$PROFILE | hairpin=$USE_HAIRPIN | port=$LISTEN_PORT"
+echo "Starting Pico v2 (spark-max) | profile=$PROFILE | ring=relay | port=$LISTEN_PORT"
 cd "$SRC"
 exec engine/server/service.sh start

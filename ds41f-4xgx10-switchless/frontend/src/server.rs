@@ -7,7 +7,7 @@
 
 use crate::encoding::{api_tool_name, encode_messages, Delta, EncodeOptions, Encoding, StreamParser, ThinkingMode, ToolPrefill};
 use crate::engine::{EngineClient, Event as EngineEvent};
-use crate::gate::{Gate, Pass, Refused, RETRY_AFTER_S};
+use crate::gate::{Gate, Metrics, Pass, Refused, RETRY_AFTER_S};
 use crate::guard::{LoopGuard, StopMatcher, LINE_WINDOW_TOKENS};
 use crate::protocol::{DoneReason, Submit, FLAG_KEEP, FLAG_LOGPROBS, FLAG_SEED};
 use crate::pyjson::truthy;
@@ -164,6 +164,7 @@ pub struct App {
     pub tok: Arc<Tokenizer>,
     pub engine: EngineClient,
     pub gate: Arc<Gate>,
+    pub metrics: Arc<Metrics>,
     /// vision: the rows held by the image requests in flight (text requests never touch it)
     pub image_rows: Arc<crate::vision::RowsInFlight>,
     img_cache: Mutex<ImgCache>,
@@ -182,6 +183,7 @@ impl App {
             tok,
             engine,
             gate,
+            metrics: Arc::new(Metrics::default()),
             image_rows,
             img_cache: Mutex::new(ImgCache::new()),
             sessions: Mutex::new(SessionTable::new(256, 16 << 20)),
@@ -231,7 +233,9 @@ pub fn router(app: Arc<App>) -> Router {
     let routes = Router::new()
         .route("/health", get(health))
         .route("/v1/models", get(models))
+        .route("/v1/model", get(models))
         .route("/v1/models/{id}", get(model_by_id))
+        .route("/metrics", get(metrics))
         .route("/v1/chat/completions", post(chat))
         .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed);
@@ -374,6 +378,79 @@ async fn models(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
     }
     let body = json!({"object": "list", "data": [model_object(&app)]});
     (StatusCode::OK, [("content-type", "application/json")], body.to_string()).into_response()
+}
+
+async fn metrics(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    if let Err(r) = check_auth(&app, &headers) {
+        return r;
+    }
+    let (running, waiting) = app.gate.counts();
+    let m = &app.metrics;
+    let prompt = m.prompt_tokens.load(Ordering::Relaxed);
+    let cached = m.cached_prompt_tokens.load(Ordering::Relaxed);
+    let generation = m.generation_tokens.load(Ordering::Relaxed);
+    let generation_running = m.generation_tokens_running.load(Ordering::Relaxed);
+    let completed = m.requests_completed.load(Ordering::Relaxed);
+    let prefill = m.prefill_us_total.load(Ordering::Relaxed) as f64 / 1_000_000.0;
+    let ttft = m.ttft_us_total.load(Ordering::Relaxed) as f64 / 1_000_000.0;
+    let latency = m.latency_us_total.load(Ordering::Relaxed) as f64 / 1_000_000.0;
+    let text = format!(
+        "# HELP tensorfold:generation_tokens_total Generated tokens.\n\
+# TYPE tensorfold:generation_tokens_total counter\n\
+tensorfold:generation_tokens_total {generation}\n\
+# TYPE tensorfold:generation_tokens_running gauge\n\
+tensorfold:generation_tokens_running {generation_running}\n\
+# TYPE tensorfold:prompt_tokens_total counter\n\
+tensorfold:prompt_tokens_total {prompt}\n\
+# TYPE tensorfold:prompt_tokens_cached_total counter\n\
+tensorfold:prompt_tokens_cached_total {cached}\n\
+# TYPE tensorfold:requests_running gauge\n\
+tensorfold:requests_running {running}\n\
+# TYPE tensorfold:requests_waiting gauge\n\
+tensorfold:requests_waiting {waiting}\n\
+# TYPE tensorfold:time_to_first_token_seconds summary\n\
+tensorfold:time_to_first_token_seconds_sum {ttft}\n\
+tensorfold:time_to_first_token_seconds_count {completed}\n\
+# TYPE tensorfold:request_prefill_seconds summary\n\
+tensorfold:request_prefill_seconds_sum {prefill}\n\
+tensorfold:request_prefill_seconds_count {completed}\n\
+# TYPE tensorfold:request_latency_seconds summary\n\
+tensorfold:request_latency_seconds_sum {latency}\n\
+tensorfold:request_latency_seconds_count {completed}\n\
+# TYPE tensorfold:request_time_per_output_token_seconds summary\n\
+tensorfold:request_time_per_output_token_seconds_sum {latency}\n\
+tensorfold:request_time_per_output_token_seconds_count {generation}\n\
+# TYPE vllm:generation_tokens_total counter\n\
+vllm:generation_tokens_total {generation}\n\
+# TYPE vllm:prompt_tokens_total counter\n\
+vllm:prompt_tokens_total {prompt}\n\
+# TYPE vllm:num_requests_running gauge\n\
+vllm:num_requests_running {running}\n\
+# TYPE vllm:num_requests_waiting gauge\n\
+vllm:num_requests_waiting {waiting}\n\
+# TYPE vllm:request_prefill_time_seconds summary\n\
+vllm:request_prefill_time_seconds_sum {prefill}\n\
+vllm:request_prefill_time_seconds_count {completed}\n\
+# TYPE vllm:time_to_first_token_seconds summary\n\
+vllm:time_to_first_token_seconds_sum {ttft}\n\
+vllm:time_to_first_token_seconds_count {completed}\n\
+# TYPE vllm:request_latency_seconds summary\n\
+vllm:request_latency_seconds_sum {latency}\n\
+vllm:request_latency_seconds_count {completed}\n\
+# TYPE vllm:request_time_per_output_token_seconds summary\n\
+vllm:request_time_per_output_token_seconds_sum {latency}\n\
+vllm:request_time_per_output_token_seconds_count {generation}\n\
+# TYPE vllm:prefix_cache_queries_total counter\n\
+vllm:prefix_cache_queries_total {completed}\n\
+# TYPE vllm:prefix_cache_hits_total counter\n\
+vllm:prefix_cache_hits_total {cached}\n"
+    );
+    (
+        StatusCode::OK,
+        [("content-type", "text/plain; version=0.0.4")],
+        text,
+    )
+        .into_response()
 }
 
 async fn model_by_id(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<String>) -> Response {
@@ -1034,6 +1111,7 @@ struct Usage {
     cached: u32,
     completion: usize,
     reasoning: usize,
+    prefill_us: u64,
 }
 
 impl Usage {
@@ -1041,7 +1119,8 @@ impl Usage {
         json!({"prompt_tokens": self.prompt, "completion_tokens": self.completion,
                "total_tokens": self.prompt + self.completion,
                "prompt_tokens_details": {"cached_tokens": self.cached},
-               "completion_tokens_details": {"reasoning_tokens": self.reasoning}})
+               "completion_tokens_details": {"reasoning_tokens": self.reasoning},
+               "prefill_time_ms": self.prefill_us as f64 / 1_000.0})
     }
 }
 
@@ -1286,9 +1365,17 @@ impl Gen {
                     } else {
                         self.app.sessions.lock().unwrap().finish_images(self.session_id, &self.prompt_ids, &self.img_sigs, &self.ids);
                     }
-                    let usage = Usage { prompt: self.prompt_ids.len(), cached: d.cached_tokens, completion: self.kept, reasoning };
+                    let usage = Usage { prompt: self.prompt_ids.len(), cached: d.cached_tokens, completion: self.kept, reasoning, prefill_us: d.prefill_us };
                     let total = self.t0.elapsed().as_secs_f64();
                     let ttft = self.first_token.map_or(total, |t| (t - self.t0).as_secs_f64());
+                    self.app.metrics.record(
+                        usage.cached,
+                        usage.prompt,
+                        usage.completion,
+                        usage.prefill_us,
+                        (ttft * 1_000_000.0) as u64,
+                        (total * 1_000_000.0) as u64,
+                    );
                     if let Some(dir) = &self.app.cfg.dump_dir {
                         // the output's ids: the first `kept` count as output, the rest came after a stop
                         let rec = json!({"req_id": self.req_id, "ids": self.ids, "kept": self.kept, "finish": finish.as_str(),
@@ -1423,6 +1510,7 @@ async fn start(app: &Arc<App>, p: &Prepared, pass: Pass) -> Result<Gen, ApiError
             return Err(unavailable(e));
         }
     };
+    app.metrics.started();
     // where it starts (counts only); rank 0's "serve: req N restart:" line says what the engine found
     eprintln!("req {req_id} plan: {}", plan.describe(p.prompt.len()));
     Ok(Gen {
@@ -1618,6 +1706,7 @@ async fn start_images(app: &Arc<App>, p: &Prepared, pass: Pass, info: crate::pro
             return Err(ApiError(StatusCode::SERVICE_UNAVAILABLE, "server_error".into(), e));
         }
     };
+    app.metrics.started();
     eprintln!(
         "req {req_id} images: {n_images} ({n_rows} rows, {cached_imgs} cached), encoder {encoder_ms:.0} ms; prompt {} ids; session {} (base {}, reused {})",
         ids.len(),
