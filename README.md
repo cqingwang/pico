@@ -262,11 +262,12 @@ All numbers below were measured on a 4× NVIDIA DGX Spark cluster running `PROFI
 ## Troubleshooting
 
 - **Rank 0 has less free RAM than ranks 1–3 (smaller session store):** Startup
-  automatically evicts clean page cache from the model files, stopped targets'
-  runtime caches, and the vision image's Docker overlay layers via
-  `posix_fadvise(DONTNEED)`. GB10 CUDA allocates only from free pages, not from
-  reclaimable cache; do not lower the session-store guard. If an unrelated
-  large local file still occupies rank 0, remove it before `./start.sh`.
+  runs `sync` + `drop_caches` on all four ranks before the engine starts, then
+  best-effort evicts model files, stopped targets' runtime caches, and the
+  vision image's Docker overlay layers via `posix_fadvise(DONTNEED)`. GB10 CUDA
+  allocates only from free pages, not from reclaimable cache; do not lower the
+  session-store guard. File-scoped fadvise alone can miss Docker/source/spill
+  cache on rank 0, so the global clean-cache drop is intentional.
 - **Hairpin `status` shows 0 hardware packets or `ring_test` fails:** Verify `sudo bash setup-nic-hairpin.sh status` shows `in_hw`, `skip_sw`, `hairpin_queue_size=8192`, and `cx7_tx_tag` running on **all 4 Sparks**, and test with Pico stopped:
   ```bash
   cd ds41f-4xgx10-switchless

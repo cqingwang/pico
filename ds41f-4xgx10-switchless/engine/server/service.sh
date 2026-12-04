@@ -195,6 +195,20 @@ freeze_boxes() {  # the frozen engine and fleet file on every worker, once, befo
 
 avail_gib() { awk '/^MemAvailable:/ { printf "%d", $2 / 1048576 }' /proc/meminfo; }
 
+# GB10 CUDA allocates only from free pages; clean page cache is not reclaimable
+# by the CUDA allocator. File-scoped fadvise misses Docker overlay layers, source
+# checkpoint reads and some engine spill/cache files, so drop the kernel's clean
+# cache on every rank once after the vision sidecar has loaded and before the
+# engine sizes its session store.
+drop_page_cache() {
+  if [ "$(id -u)" -eq 0 ]; then
+    sync
+    echo 3 > /proc/sys/vm/drop_caches
+  else
+    sudo -n sh -c 'sync; echo 3 > /proc/sys/vm/drop_caches'
+  fi
+}
+
 start_engine() {  # strays out, the model files' page cache dropped, memory checked; ranks 1-3, then rank 0
   local ps=() w r a low= old
   if [ "$MOCK" = 1 ]; then  # dsfront's mock engine in place of the four ranks
@@ -207,6 +221,19 @@ start_engine() {  # strays out, the model files' page cache dropped, memory chec
     return 0
   fi
   reap_all 0
+  # Rank 0 can retain over 10 GiB more clean cache than the workers after a
+  # vision sidecar or a stopped target has read large files. Drop all clean
+  # cache on all four boxes before the file-scoped best-effort eviction.
+  drop_page_cache || {
+    log "not starting: dropping clean page cache on rank 0 failed (passwordless sudo required)"
+    return 1
+  }
+  for w in "${WS[@]}"; do
+    "${SSH[@]}" "$w" "sudo -n sh -c 'sync; echo 3 > /proc/sys/vm/drop_caches'" || {
+      log "not starting: dropping clean page cache on $w failed"
+      return 1
+    }
+  done
   bash -c "python3 '$H/bin/evict_cache.py' $(fleet_model_files 0)" &
   ps+=($!)
   r=1
