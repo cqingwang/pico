@@ -1,7 +1,8 @@
 """Drop this box's page cache of big model/engram/checkpoint/build files before the engine starts.
 On GB10 a CUDA allocation sees only free pages, not reclaimable cache (docs/findings.md), and a box
 can hold >16 GiB of cache from engram-src, HuggingFace checkpoint blobs (e.g. read by vision_encoder),
-or build outputs. The engine reads its files with O_DIRECT, so their cache is never of use to it.
+target runtime cache, or build outputs. The engine reads its files with O_DIRECT, so their cache is
+never of use to it.
 posix_fadvise needs no root and drops only clean cached pages; the files are untouched. Prints this
 box's MemFree before and after.
 
@@ -25,6 +26,10 @@ GLOBS = [
 DIRS = [
     "~/dsgb10",
     "~/.cache/huggingface",
+    # A stopped target's packed Engram cache can stay resident (christop's two
+    # rank-0 files held 24 GiB on 2026-12-04). CUDA on GB10 cannot reclaim that
+    # clean page cache, so it shrinks the next target's session store.
+    "/opt/runtime_assets/*/cache",
     "~/pico-v2/ds41f-4xgx10-switchless/engine/build",
     "~/pico-v2/ds41f-4xgx10-switchless/frontend/target",
     "~/pico-dgx-ds4/ds41f-4xgx10-switchless/engine/build",
@@ -64,11 +69,11 @@ seen = set()
 for g in GLOBS:
     for p in glob.glob(os.path.expanduser(g)):
         evict_path(p, seen)
-for d in DIRS:
-    root = os.path.expanduser(d)
-    if not os.path.isdir(root):
-        continue
-    for dp, _, fns in os.walk(root):
-        for fn in fns:
-            evict_path(os.path.join(dp, fn), seen)
+for pattern in DIRS:
+    for root in glob.glob(os.path.expanduser(pattern)):
+        if not os.path.isdir(root):
+            continue
+        for dp, _, fns in os.walk(root):
+            for fn in fns:
+                evict_path(os.path.join(dp, fn), seen)
 print(f"{os.uname().nodename}: MemFree {before:.1f} -> {mem_free_gb():.1f} GiB after dropping model/cache files ({len(seen)} files)")

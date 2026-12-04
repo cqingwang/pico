@@ -46,6 +46,7 @@ pub struct Metrics {
     pub cached_prompt_tokens: AtomicU64,
     pub generation_tokens: AtomicU64,
     pub generation_tokens_running: AtomicU64,
+    pub decode_us_total: AtomicU64,
     pub prefill_us_total: AtomicU64,
     pub ttft_us_total: AtomicU64,
     pub latency_us_total: AtomicU64,
@@ -55,11 +56,48 @@ pub struct Metrics {
 }
 
 impl Metrics {
-    pub fn record(&self, cached: u32, prompt: usize, completion: usize, prefill_us: u64, ttft_us: u64, latency_us: u64) {
+    /// Tokens received from the engine for requests still in flight. The completed counter stays
+    /// frozen until the request ends; `total + running` is the live produced-token position SparkDash
+    /// differences into decode tok/s.
+    pub fn token_batch(&self, n: u64) {
+        if n > 0 {
+            self.generation_tokens_running.fetch_add(n, Ordering::Relaxed);
+        }
+    }
+
+    /// Move a request's in-flight tokens to the completed counter and release the running gauge.
+    /// Cancelled requests are committed too so a disconnect cannot make the produced position regress.
+    pub fn finish_tokens(&self, n: u64, commit: bool) {
+        if commit && n > 0 {
+            self.generation_tokens.fetch_add(n, Ordering::Relaxed);
+        }
+        let mut running = self.generation_tokens_running.load(Ordering::Relaxed);
+        loop {
+            let next = running.saturating_sub(n);
+            match self.generation_tokens_running.compare_exchange_weak(
+                running,
+                next,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => break,
+                Err(actual) => running = actual,
+            }
+        }
+    }
+
+    pub fn record(
+        &self,
+        cached: u32,
+        prompt: usize,
+        prefill_us: u64,
+        decode_us: u64,
+        ttft_us: u64,
+        latency_us: u64,
+    ) {
         self.prompt_tokens.fetch_add(prompt as u64, Ordering::Relaxed);
         self.cached_prompt_tokens.fetch_add(cached as u64, Ordering::Relaxed);
-        self.generation_tokens.fetch_add(completion as u64, Ordering::Relaxed);
-        self.generation_tokens_running.fetch_sub(completion as u64, Ordering::Relaxed);
+        self.decode_us_total.fetch_add(decode_us, Ordering::Relaxed);
         self.prefill_us_total.fetch_add(prefill_us, Ordering::Relaxed);
         self.ttft_us_total.fetch_add(ttft_us, Ordering::Relaxed);
         self.latency_us_total.fetch_add(latency_us, Ordering::Relaxed);
@@ -69,9 +107,48 @@ impl Metrics {
             self.prefix_hits.fetch_add(1, Ordering::Relaxed);
         }
     }
+}
 
-    pub fn started(&self) {
-        self.generation_tokens_running.fetch_add(1, Ordering::Relaxed);
+#[cfg(test)]
+mod metrics_tests {
+    use super::*;
+
+    #[test]
+    fn running_tokens_move_to_total_without_double_counting() {
+        let m = Metrics::default();
+        m.token_batch(20);
+        m.token_batch(30);
+        assert_eq!(m.generation_tokens.load(Ordering::Relaxed), 0);
+        assert_eq!(m.generation_tokens_running.load(Ordering::Relaxed), 50);
+
+        m.finish_tokens(20, true);
+        assert_eq!(m.generation_tokens.load(Ordering::Relaxed), 20);
+        assert_eq!(m.generation_tokens_running.load(Ordering::Relaxed), 30);
+
+        m.finish_tokens(30, true);
+        assert_eq!(m.generation_tokens.load(Ordering::Relaxed), 50);
+        assert_eq!(m.generation_tokens_running.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn cancelling_commits_tokens_and_running_never_underflows() {
+        let m = Metrics::default();
+        m.token_batch(7);
+        m.finish_tokens(7, true);
+        m.finish_tokens(1, true);
+        assert_eq!(m.generation_tokens.load(Ordering::Relaxed), 8);
+        assert_eq!(m.generation_tokens_running.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn timing_record_does_not_touch_generation_counters() {
+        let m = Metrics::default();
+        m.token_batch(5);
+        m.finish_tokens(5, true);
+        m.record(0, 9, 1_000, 2_000, 3_000, 4_000);
+        assert_eq!(m.generation_tokens.load(Ordering::Relaxed), 5);
+        assert_eq!(m.generation_tokens_running.load(Ordering::Relaxed), 0);
+        assert_eq!(m.decode_us_total.load(Ordering::Relaxed), 2_000);
     }
 }
 

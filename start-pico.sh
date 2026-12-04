@@ -31,13 +31,15 @@ for key in USE_HAIRPIN DSGB10_RING_DIRECT DSGB10_RING_RSBAL \
            API_KEY PICO_BUILD_ID PICO_BUILD_MANIFEST \
            PICO_BIN_SHA256 PICO_FRONT_SHA256 PICO_BUILD_MANIFEST_SHA256 \
            PICO_MANIFEST_SHA256 WORKER_SSH_TARGETS DSGB10_BIN DSGB10_FRONT_BIN \
-           CF_MLP_FILE CF_MLP_LOSSLESS_FILE; do
+           CF_MLP_FILE CF_MLP_LOSSLESS_FILE PICO_MIN_SESSION_STORE_GIB; do
   need "$key"
 done
 
 [ "$USE_HAIRPIN" = "0" ] || die "USE_HAIRPIN must be 0 for the christop-compatible Pico ring mode"
 [ "$DSGB10_RING_DIRECT" = "0" ] || die "DSGB10_RING_DIRECT must be 0 for Pico relay mode"
 [ "$DSGB10_RING_RSBAL" = "0" ] || die "DSGB10_RING_RSBAL must be 0 for Pico relay mode"
+[[ "$PICO_MIN_SESSION_STORE_GIB" =~ ^[1-9][0-9]*$ ]] \
+  || die "PICO_MIN_SESSION_STORE_GIB must be a positive integer: $PICO_MIN_SESSION_STORE_GIB"
 
 sha256_of() { sha256sum "$1" | awk '{print $1}'; }
 verify_sha() {
@@ -99,4 +101,25 @@ done
 
 export DRAFT_WEIGHTS_TEMPLATE="${PICO_DRAFTER_TEMPLATE:-}"
 export ENV_FILE
-exec "$ROOT/start.sh"
+
+set +e
+"$ROOT/start.sh"
+rc=$?
+set -e
+[ "$rc" -eq 0 ] || exit "$rc"
+
+# The engine silently sizes its store from the smallest rank's free device
+# memory. A stale page cache can make that zero: every request then thrashes
+# spill/unspill and can run for hundreds of seconds without progress. Refuse
+# that state instead of exposing a superficially healthy endpoint.
+rank0_log="${SERVICE_DIR:-${RUNTIME_ASSETS:-/opt/runtime_assets/pico}/service}/logs/rank.0.log"
+store_gib="$(
+  sed -n 's/.*serve: listening .*session store \([0-9][0-9.]*\) GiB.*/\1/p' \
+    "$rank0_log" 2>/dev/null | tail -n 1
+)"
+[ -n "$store_gib" ] || die "cannot find the session-store size in $rank0_log"
+if ! awk -v got="$store_gib" -v min="$PICO_MIN_SESSION_STORE_GIB" \
+     'BEGIN { exit !(got + 0 >= min + 0) }'; then
+  "$ROOT/stop-pico.sh" >/dev/null 2>&1 || true
+  die "Pico session store ${store_gib} GiB < ${PICO_MIN_SESSION_STORE_GIB} GiB; stop it to avoid spill/unspill thrash. Check stale page cache and other GPU owners."
+fi

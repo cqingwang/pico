@@ -390,6 +390,7 @@ async fn metrics(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
     let cached = m.cached_prompt_tokens.load(Ordering::Relaxed);
     let generation = m.generation_tokens.load(Ordering::Relaxed);
     let generation_running = m.generation_tokens_running.load(Ordering::Relaxed);
+    let decode = m.decode_us_total.load(Ordering::Relaxed) as f64 / 1_000_000.0;
     let completed = m.requests_completed.load(Ordering::Relaxed);
     let prefill = m.prefill_us_total.load(Ordering::Relaxed) as f64 / 1_000_000.0;
     let ttft = m.ttft_us_total.load(Ordering::Relaxed) as f64 / 1_000_000.0;
@@ -414,11 +415,14 @@ tensorfold:time_to_first_token_seconds_count {completed}\n\
 # TYPE tensorfold:request_prefill_seconds summary\n\
 tensorfold:request_prefill_seconds_sum {prefill}\n\
 tensorfold:request_prefill_seconds_count {completed}\n\
+# TYPE tensorfold:request_decode_seconds summary\n\
+tensorfold:request_decode_seconds_sum {decode}\n\
+tensorfold:request_decode_seconds_count {completed}\n\
 # TYPE tensorfold:request_latency_seconds summary\n\
 tensorfold:request_latency_seconds_sum {latency}\n\
 tensorfold:request_latency_seconds_count {completed}\n\
 # TYPE tensorfold:request_time_per_output_token_seconds summary\n\
-tensorfold:request_time_per_output_token_seconds_sum {latency}\n\
+tensorfold:request_time_per_output_token_seconds_sum {decode}\n\
 tensorfold:request_time_per_output_token_seconds_count {generation}\n\
 # TYPE vllm:generation_tokens_total counter\n\
 vllm:generation_tokens_total {generation}\n\
@@ -431,6 +435,9 @@ vllm:num_requests_waiting {waiting}\n\
 # TYPE vllm:request_prefill_time_seconds summary\n\
 vllm:request_prefill_time_seconds_sum {prefill}\n\
 vllm:request_prefill_time_seconds_count {completed}\n\
+# TYPE vllm:request_decode_time_seconds summary\n\
+vllm:request_decode_time_seconds_sum {decode}\n\
+vllm:request_decode_time_seconds_count {completed}\n\
 # TYPE vllm:time_to_first_token_seconds summary\n\
 vllm:time_to_first_token_seconds_sum {ttft}\n\
 vllm:time_to_first_token_seconds_count {completed}\n\
@@ -438,7 +445,7 @@ vllm:time_to_first_token_seconds_count {completed}\n\
 vllm:request_latency_seconds_sum {latency}\n\
 vllm:request_latency_seconds_count {completed}\n\
 # TYPE vllm:request_time_per_output_token_seconds summary\n\
-vllm:request_time_per_output_token_seconds_sum {latency}\n\
+vllm:request_time_per_output_token_seconds_sum {decode}\n\
 vllm:request_time_per_output_token_seconds_count {generation}\n\
 # TYPE vllm:prefix_cache_queries_total counter\n\
 vllm:prefix_cache_queries_total {completed}\n\
@@ -1112,6 +1119,7 @@ struct Usage {
     completion: usize,
     reasoning: usize,
     prefill_us: u64,
+    decode_us: u64,
 }
 
 impl Usage {
@@ -1120,7 +1128,8 @@ impl Usage {
                "total_tokens": self.prompt + self.completion,
                "prompt_tokens_details": {"cached_tokens": self.cached},
                "completion_tokens_details": {"reasoning_tokens": self.reasoning},
-               "prefill_time_ms": self.prefill_us as f64 / 1_000.0})
+               "prefill_time_ms": self.prefill_us as f64 / 1_000.0,
+               "decode_time_ms": self.decode_us as f64 / 1_000.0})
     }
 }
 
@@ -1251,6 +1260,10 @@ struct Gen {
     done: bool,
     t0: Instant,
     first_token: Option<Instant>,
+    /// Tokens the engine sent for this request. They stay in `generation_tokens_running` until the
+    /// request finishes or is dropped, then move to `generation_tokens`.
+    metrics_tokens: u64,
+    metrics_released: bool,
 }
 
 impl Gen {
@@ -1272,6 +1285,8 @@ impl Gen {
                             continue;
                         }
                         self.kept = self.ids.len();
+                        self.metrics_tokens += 1;
+                        self.app.metrics.token_batch(1);
                         let tb = self.app.tok.token_bytes(id);
                         self.gen_bytes.extend_from_slice(tb);
                         self.gen_ends.push(self.gen_bytes.len());
@@ -1365,14 +1380,22 @@ impl Gen {
                     } else {
                         self.app.sessions.lock().unwrap().finish_images(self.session_id, &self.prompt_ids, &self.img_sigs, &self.ids);
                     }
-                    let usage = Usage { prompt: self.prompt_ids.len(), cached: d.cached_tokens, completion: self.kept, reasoning, prefill_us: d.prefill_us };
+                    self.release_metrics_tokens();
+                    let usage = Usage {
+                        prompt: self.prompt_ids.len(),
+                        cached: d.cached_tokens,
+                        completion: self.kept,
+                        reasoning,
+                        prefill_us: d.prefill_us,
+                        decode_us: d.decode_us,
+                    };
                     let total = self.t0.elapsed().as_secs_f64();
                     let ttft = self.first_token.map_or(total, |t| (t - self.t0).as_secs_f64());
                     self.app.metrics.record(
                         usage.cached,
                         usage.prompt,
-                        usage.completion,
                         usage.prefill_us,
+                        usage.decode_us,
                         (ttft * 1_000_000.0) as u64,
                         (total * 1_000_000.0) as u64,
                     );
@@ -1416,10 +1439,19 @@ impl Gen {
     fn parser_was_thinking(&self) -> bool {
         self.prompt_text.ends_with(crate::encoding::THINK_START)
     }
+
+    fn release_metrics_tokens(&mut self) {
+        if self.metrics_released {
+            return;
+        }
+        self.app.metrics.finish_tokens(self.metrics_tokens, true);
+        self.metrics_released = true;
+    }
 }
 
 impl Drop for Gen {
     fn drop(&mut self) {
+        self.release_metrics_tokens();
         if !self.done {
             // The client went away mid-request. A cancelled session keeps what it processed, of
             // which what we received is a prefix: still good for the conversation's next turn.
@@ -1510,7 +1542,6 @@ async fn start(app: &Arc<App>, p: &Prepared, pass: Pass) -> Result<Gen, ApiError
             return Err(unavailable(e));
         }
     };
-    app.metrics.started();
     // where it starts (counts only); rank 0's "serve: req N restart:" line says what the engine found
     eprintln!("req {req_id} plan: {}", plan.describe(p.prompt.len()));
     Ok(Gen {
@@ -1536,6 +1567,8 @@ async fn start(app: &Arc<App>, p: &Prepared, pass: Pass) -> Result<Gen, ApiError
         done: false,
         t0: Instant::now(),
         first_token: None,
+        metrics_tokens: 0,
+        metrics_released: false,
     })
 }
 
@@ -1706,7 +1739,6 @@ async fn start_images(app: &Arc<App>, p: &Prepared, pass: Pass, info: crate::pro
             return Err(ApiError(StatusCode::SERVICE_UNAVAILABLE, "server_error".into(), e));
         }
     };
-    app.metrics.started();
     eprintln!(
         "req {req_id} images: {n_images} ({n_rows} rows, {cached_imgs} cached), encoder {encoder_ms:.0} ms; prompt {} ids; session {} (base {}, reused {})",
         ids.len(),
@@ -1737,6 +1769,8 @@ async fn start_images(app: &Arc<App>, p: &Prepared, pass: Pass, info: crate::pro
         done: false,
         t0: Instant::now(),
         first_token: None,
+        metrics_tokens: 0,
+        metrics_released: false,
     })
 }
 
