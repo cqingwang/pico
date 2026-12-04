@@ -73,7 +73,8 @@ Edit `.env` to pick your profile (`PROFILE=max-speed` or `PROFILE=lossless`) and
 ### 2. Build Engine, Front End & Hairpin Tagger
 
 ```bash
-./build.sh                  # Adds --with-vision if you want image/video support
+./build.sh              # host-native text serving
+./build.sh --with-vision # also build the image/video encoder image
 ```
 
 Builds `dsgb10_rank`, `dsw_convert`, `engram_pack`, `ring_test` (CUDA 13 `sm_121a`), `dsfront` (Rust OpenAI server), and `networking/cx7_tx_tag` (`mlx5dv` RDMA-TX tagger).
@@ -102,7 +103,8 @@ sudo bash ~/dsgb10/setup-nic-hairpin.sh up
 sudo bash ~/dsgb10/setup-nic-hairpin.sh status   # verify skip_sw in_hw rules + hairpin_queue_size=8192
 ```
 
-*(Prefer CPU-relay ring without sudo NIC changes? Simply set `USE_HAIRPIN=0` in `.env`.)*
+The hosted `spark/pico` target reuses christop's shared host ring and its
+hardware hairpin; it does not install or switch a Pico-specific ring profile.
 
 ### 5. Start & Verify
 
@@ -259,7 +261,12 @@ All numbers below were measured on a 4× NVIDIA DGX Spark cluster running `PROFI
 
 ## Troubleshooting
 
-- **Rank 0 has less free RAM than ranks 1–3 (smaller session store):** Commit `262fccd` automatically evicts Linux page cache from `~/dsgb10` (`engram-src`), `~/.cache/huggingface`, and `ckpt-ablit` at startup. If you store large extra training dumps on rank 0, remove them or `sync && echo 3 | sudo tee /proc/sys/vm/drop_caches` before `./start.sh` so all 4 ranks allocate the full `12.00 GiB` RAM session store.
+- **Rank 0 has less free RAM than ranks 1–3 (smaller session store):** Startup
+  automatically evicts clean page cache from the model files, stopped targets'
+  runtime caches, and the vision image's Docker overlay layers via
+  `posix_fadvise(DONTNEED)`. GB10 CUDA allocates only from free pages, not from
+  reclaimable cache; do not lower the session-store guard. If an unrelated
+  large local file still occupies rank 0, remove it before `./start.sh`.
 - **Hairpin `status` shows 0 hardware packets or `ring_test` fails:** Verify `sudo bash setup-nic-hairpin.sh status` shows `in_hw`, `skip_sw`, `hairpin_queue_size=8192`, and `cx7_tx_tag` running on **all 4 Sparks**, and test with Pico stopped:
   ```bash
   cd ds41f-4xgx10-switchless

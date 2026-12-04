@@ -276,7 +276,7 @@ void open_link(Link& L, const char* devname, int gid_index, const std::string& i
   memcpy(L.me.gid, gid.raw, 16);
 }
 
-void connect_link(Link& L, const char* devname, int gid_index) {
+void connect_link(Link& L, const char* devname, int gid_index, uint32_t flow_label = 0) {
   ibv_qp_attr at{};
   at.qp_state = IBV_QPS_RTR;
   at.path_mtu = L.mtu;
@@ -288,6 +288,10 @@ void connect_link(Link& L, const char* devname, int gid_index) {
   memcpy(at.ah_attr.grh.dgid.raw, L.peer.gid, 16);
   at.ah_attr.grh.sgid_index = gid_index;
   at.ah_attr.grh.hop_limit = 1;
+  // mlx5 maps flow label 16383 to UDP source port 65535, which is the
+  // source marker the shared spark-ring-mesh fabric forwards in hardware.
+  // Only opposite-rank QPs use it; neighbour traffic stays direct.
+  at.ah_attr.grh.flow_label = flow_label;
   at.ah_attr.port_num = 1;
   if (ibv_modify_qp(L.qp, &at,
                     IBV_QP_STATE | IBV_QP_AV | IBV_QP_PATH_MTU | IBV_QP_DEST_QPN | IBV_QP_RQ_PSN |
@@ -502,7 +506,8 @@ Ring::Ring(const Options& o) : impl_(new Impl) {
       connect_link(I.to_prev[d], F.prev_dev[d].c_str(), F.gid_index);
       if (I.direct) {
         const bool op = I.ring_opp && ((I.rank >= 2) ^ (d == 1));
-        connect_link(I.to_opp[d], (op ? F.prev_dev[d] : F.next_dev[d]).c_str(), F.gid_index);
+        connect_link(I.to_opp[d], (op ? F.prev_dev[d] : F.next_dev[d]).c_str(), F.gid_index,
+                     I.ring_opp ? 16383 : 0);
       }
     }
   }

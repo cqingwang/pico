@@ -31,15 +31,29 @@ for key in USE_HAIRPIN DSGB10_RING_DIRECT DSGB10_RING_RSBAL \
            API_KEY PICO_BUILD_ID PICO_BUILD_MANIFEST \
            PICO_BIN_SHA256 PICO_FRONT_SHA256 PICO_BUILD_MANIFEST_SHA256 \
            PICO_MANIFEST_SHA256 WORKER_SSH_TARGETS DSGB10_BIN DSGB10_FRONT_BIN \
-           CF_MLP_FILE CF_MLP_LOSSLESS_FILE PICO_MIN_SESSION_STORE_GIB; do
+           CF_MLP_FILE CF_MLP_LOSSLESS_FILE PICO_MIN_SESSION_STORE_GIB \
+           ENABLE_VISION VISION_PORT VISION_IMAGE VISION_MODEL_DIR; do
   need "$key"
 done
 
-[ "$USE_HAIRPIN" = "0" ] || die "USE_HAIRPIN must be 0 for the christop-compatible Pico ring mode"
-[ "$DSGB10_RING_DIRECT" = "0" ] || die "DSGB10_RING_DIRECT must be 0 for Pico relay mode"
-[ "$DSGB10_RING_RSBAL" = "0" ] || die "DSGB10_RING_RSBAL must be 0 for Pico relay mode"
+[ "$USE_HAIRPIN" = "1" ] || die "USE_HAIRPIN must be 1 for the shared christop ring"
+[ "$DSGB10_RING_DIRECT" = "3" ] || die "DSGB10_RING_DIRECT must be 3 for the shared hardware hairpin"
+[ "$DSGB10_RING_RSBAL" = "1" ] || die "DSGB10_RING_RSBAL must be 1 for the shared hardware hairpin"
 [[ "$PICO_MIN_SESSION_STORE_GIB" =~ ^[1-9][0-9]*$ ]] \
   || die "PICO_MIN_SESSION_STORE_GIB must be a positive integer: $PICO_MIN_SESSION_STORE_GIB"
+case "$ENABLE_VISION" in
+  0|1) ;;
+  *) die "ENABLE_VISION must be 0 or 1: $ENABLE_VISION" ;;
+esac
+[[ "$VISION_PORT" =~ ^[1-9][0-9]*$ ]] \
+  || die "VISION_PORT must be a positive integer: $VISION_PORT"
+[ "$VISION_PORT" -le 65535 ] || die "VISION_PORT must be <= 65535: $VISION_PORT"
+if [ "$ENABLE_VISION" = "1" ]; then
+  [ -f "$VISION_MODEL_DIR/inference/vision.py" ] \
+    || die "vision model is missing inference/vision.py: $VISION_MODEL_DIR"
+  docker image inspect "$VISION_IMAGE" >/dev/null 2>&1 \
+    || die "vision image is missing: $VISION_IMAGE (run deploy.sh build --target=pico)"
+fi
 
 sha256_of() { sha256sum "$1" | awk '{print $1}'; }
 verify_sha() {

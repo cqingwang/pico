@@ -10,6 +10,7 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 SRC="$ROOT/ds41f-4xgx10-switchless"
 WITH_VISION=0
 JOBS="${JOBS:-4}"
+VISION_IMAGE="${VISION_IMAGE:-dsgx10-vision:v2}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -51,8 +52,8 @@ else
 fi
 
 if [ "$WITH_VISION" -eq 1 ]; then
-  echo "=== [Optional] Building vision encoder Docker image (dsgx10-vision:v2) ==="
-  docker build -f "$ROOT/vision.Dockerfile" -t dsgx10-vision:v2 "$ROOT"
+  echo "=== [Optional] Building vision encoder Docker image ($VISION_IMAGE) ==="
+  docker build -f "$ROOT/vision.Dockerfile" -t "$VISION_IMAGE" "$ROOT"
 fi
 
 test -x "$SRC/engine/build/server/dsgb10_rank"

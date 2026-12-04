@@ -37,7 +37,7 @@ export BIN_DIR="${BIN_DIR:-$PICO_WEIGHTS_DIR/../bin}"
 export LOG_DIR="${LOG_DIR:-$DATA_DIR/logs}"
 export RING_LOCK="${RING_LOCK:-$DATA_DIR/ring.lock}"
 FLEET_CONF="${FLEET_CONF:-$ROOT/fleet.conf}"
-USE_HAIRPIN="${USE_HAIRPIN:-0}"
+USE_HAIRPIN="${USE_HAIRPIN:-1}"
 DRAFT_WEIGHTS_TEMPLATE="${DRAFT_WEIGHTS_TEMPLATE:-${PICO_DRAFTER_TEMPLATE:-}}"
 CF_MLP_FILE="${CF_MLP_FILE:-$HOME/cfmlp_wave3.bin}"
 CF_MLP_LOSSLESS_FILE="${CF_MLP_LOSSLESS_FILE:-$HOME/cfmlp_cml.bin}"
@@ -47,6 +47,8 @@ BIG_SLOTS="${BIG_SLOTS:-1}"
 WIDE_ROWS="${WIDE_ROWS:-640}"
 ENABLE_VISION="${ENABLE_VISION:-0}"
 VISION_PORT="${VISION_PORT:-18950}"
+VISION_IMAGE="${VISION_IMAGE:-dsgx10-vision:v2}"
+VISION_MODEL_DIR="${VISION_MODEL_DIR:-$CHECKPOINT_DIR}"
 
 TOKENIZER="$CHECKPOINT_DIR/tokenizer.json"
 if [ "$MODEL_VARIANT" = "abliterated" ] && [ -f "$PICO_ASSET_ROOT/checkpoint-view/tokenizer.json" ]; then
@@ -93,13 +95,14 @@ if [ -n "$DRAFT_WEIGHTS_TEMPLATE" ]; then
   ARGS+=("--draft-weights" "$DRAFT_WEIGHTS_TEMPLATE")
 fi
 
-# Pico uses its native relay communication over the same physical ring facts
-# consumed by christop. No Pico-specific host hairpin/profile is activated.
-[ "$USE_HAIRPIN" = "0" ] || {
-  echo "ERROR: Pico uses the christop-compatible relay ring mode; USE_HAIRPIN must be 0" >&2
+# Pico consumes christop's shared physical ring and its hardware hairpin.
+# The host ring is owned by spark-ring-mesh.service; Pico never installs a
+# target-specific profile.
+[ "$USE_HAIRPIN" = "1" ] || {
+  echo "ERROR: Pico uses christop's shared hardware hairpin ring; USE_HAIRPIN must be 1" >&2
   exit 1
 }
-ARGS+=("--setenv" "DSGB10_RING_DIRECT=0" "--setenv" "DSGB10_RING_RSBAL=0")
+ARGS+=("--setenv" "DSGB10_RING_DIRECT=3" "--setenv" "DSGB10_RING_RSBAL=1")
 
 case "$PROFILE" in
   max-speed)
@@ -153,13 +156,19 @@ case "$PROFILE" in
 esac
 
 if [ "$ENABLE_VISION" = "1" ]; then
-  "$ROOT/vision-enc.sh" || echo "WARNING: vision sidecar failed to start; text serving continues."
+  "$ROOT/vision-enc.sh"
+  # Docker's PyTorch vision image is much larger than the visual model itself.
+  # Its unused overlay layers otherwise retain clean page cache that GB10 CUDA
+  # cannot reclaim, reducing Pico's free device memory and session store.
+  python3 "$SRC/engine/server/tools/evict_docker_image_cache.py" "$VISION_IMAGE"
 fi
 
 export DSGB10_PROD=1
 export DSGB10_ADDR="$LISTEN_ADDR"
 export DSGB10_PORT="$LISTEN_PORT"
 export DSGB10_KEY_FILE="$API_KEY_FILE"
+export ENABLE_VISION VISION_PORT VISION_IMAGE VISION_MODEL_DIR MODEL_VARIANT
+export DATA_DIR CHECKPOINT_DIR PICO_ASSET_ROOT
 export DSGB10_ENGINE_ARGS="${ARGS[*]} ${PICO_EXTRA:-}"
 export DSGB10_FRONT_ARGS="--tokenizer $TOKENIZER --model-name $MODEL_NAME --encoding 1017 --prediction --max-image-rows-in-flight 40000"
 [ -n "$DSGB10_MAX_TOKENS" ] && DSGB10_FRONT_ARGS+=" --max-tokens $DSGB10_MAX_TOKENS"
@@ -167,6 +176,6 @@ export DSGB10_FRONT_ARGS="--tokenizer $TOKENIZER --model-name $MODEL_NAME --enco
 if [ "$PICO_DEFAULT_THINKING" = "1" ]; then DSGB10_FRONT_ARGS+=" --thinking"; else DSGB10_FRONT_ARGS+=" --no-thinking"; fi
 [ "$ENABLE_VISION" = "1" ] && DSGB10_FRONT_ARGS="$DSGB10_FRONT_ARGS --vision-addr 127.0.0.1:$VISION_PORT"
 
-echo "Starting Pico v2 (spark-max) | profile=$PROFILE | ring=relay | port=$LISTEN_PORT"
+echo "Starting Pico v2 (spark-max) | profile=$PROFILE | ring=shared-hairpin | port=$LISTEN_PORT"
 cd "$SRC"
 exec engine/server/service.sh start

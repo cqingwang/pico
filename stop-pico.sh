@@ -52,4 +52,10 @@ for name in dsfront dsgb10_rank; do
     pgrep -x "$name" >/dev/null 2>&1 && pkill -9 -x "$name" 2>/dev/null || true
   fi
 done
+
+if command -v docker >/dev/null 2>&1 \
+   && docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qx dsgx10-vision; then
+  docker rm -f dsgx10-vision >/dev/null 2>&1 || true
+  echo "Stopped dsgx10-vision sidecar"
+fi
 echo "Pico processes stopped; shared ring owner and christop untouched"

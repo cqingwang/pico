@@ -142,5 +142,89 @@ class RowLimitTests(unittest.TestCase):
             srv.server_close()
 
 
+class LoadPlacementTests(unittest.TestCase):
+    def test_weights_are_loaded_on_cpu_before_the_gpu_transfer(self):
+        """CUDA load_state_dict took >346 s on GB10; the CPU path loaded in ~1.5 s."""
+        enc = load_encoder()
+        model = tempfile.mkdtemp(prefix="vision-test-model-")
+        with open(os.path.join(model, "model.safetensors.index.json"), "w") as f:
+            json.dump({"weight_map": {
+                "vision.weight": "shard.safetensors",
+                "aligner.weight": "shard.safetensors",
+                "image_start": "shard.safetensors",
+                "image_newline": "shard.safetensors",
+                "image_end": "shard.safetensors",
+            }}, f)
+
+        events = []
+
+        class Weight:
+            def to(self, device, dtype=None):
+                events.append(("tensor_to", device))
+                return self
+
+        class Stateful:
+            def __init__(self, prefix):
+                self.prefix = prefix
+
+            def load_state_dict(self, state, strict):
+                events.append(("load_state_dict", self.prefix, strict, sorted(state)))
+
+            def to(self, device):
+                events.append(("to", self.prefix, device))
+                return self
+
+            def eval(self):
+                events.append(("eval", self.prefix))
+                return self
+
+        class CuMem:
+            @staticmethod
+            def memory_allocated():
+                return 123
+
+        class SafeOpen:
+            def __init__(self, path, framework, device):
+                events.append(("safe_open", device))
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def get_tensor(self, name):
+                return Weight()
+
+        old = {
+            "ViT": enc.ViT,
+            "Aligner": enc.Aligner,
+            "cuda": enc.torch.cuda,
+            "set_default_dtype": enc.torch.set_default_dtype,
+        }
+        enc.ViT = lambda args: Stateful("vision.")
+        enc.Aligner = lambda args: Stateful("aligner.")
+        enc.torch.cuda = CuMem()
+        enc.torch.set_default_dtype = lambda dtype: events.append(("dtype", dtype))
+        import safetensors
+        old_safe_open = safetensors.safe_open
+        old_model = enc.a.model
+        safetensors.safe_open = SafeOpen
+        enc.a.model = model
+        enc._model = None
+        try:
+            enc.load()
+        finally:
+            safetensors.safe_open = old_safe_open
+            enc.a.model = old_model
+            enc.ViT = old["ViT"]
+            enc.Aligner = old["Aligner"]
+            enc.torch.cuda = old["cuda"]
+            enc.torch.set_default_dtype = old["set_default_dtype"]
+
+        assert events.index(("load_state_dict", "vision.", True, ["weight"])) < events.index(("to", "vision.", "cuda"))
+        assert events.index(("load_state_dict", "aligner.", True, ["weight"])) < events.index(("to", "aligner.", "cuda"))
+
+
 if __name__ == "__main__":
     unittest.main()

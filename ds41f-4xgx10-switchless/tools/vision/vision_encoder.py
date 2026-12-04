@@ -110,11 +110,15 @@ def load():
                 if idx[k] == f:
                     sd[k] = h.get_tensor(k)
     torch.set_default_dtype(torch.bfloat16)
-    torch.set_default_device("cuda")  # as generate.py: the RoPE tables (get_vision_cos_sin) are made on it
-    vit, aligner = ViT(args), Aligner(args)
+    # Construct and load on CPU. Torch's per-parameter CUDA load_state_dict path
+    # takes minutes on GB10 for this 266-tensor model; CPU load + one device
+    # transfer is ~1.6 s and leaves the inference path on the same GPU dtypes.
+    with torch.device("cpu"):
+        vit, aligner = ViT(args), Aligner(args)
     vit.load_state_dict({k[len("vision."):]: v for k, v in sd.items() if k.startswith("vision.")}, strict=True)
     aligner.load_state_dict({k[len("aligner."):]: v for k, v in sd.items() if k.startswith("aligner.")}, strict=True)
-    vit.eval(), aligner.eval()
+    vit.to("cuda").eval()
+    aligner.to("cuda").eval()
     delim = {k: sd[k].to("cuda", torch.bfloat16) for k in ("image_start", "image_newline", "image_end")}
     _model = (vit, aligner, delim)
     log(f"loaded {len(sd)} tensors in {time.time() - t0:.1f} s; cuda allocated {torch.cuda.memory_allocated() / 2**30:.2f} GiB")

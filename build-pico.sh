@@ -15,8 +15,14 @@ runtime="${RUNTIME_ASSETS:-/opt/runtime_assets/pico}"
 build_root="$runtime/builds/$build_id"
 mkdir -p "$build_root/bin" "$runtime/logs"
 
+export VISION_IMAGE="${VISION_IMAGE:-dsgx10-vision:v2}"
+vision_args=()
+if [ "${ENABLE_VISION:-0}" = "1" ]; then
+  vision_args+=(--with-vision)
+fi
+
 cd "$ROOT"
-./build.sh
+./build.sh "${vision_args[@]}"
 
 src="$ROOT/ds41f-4xgx10-switchless"
 for pair in \
