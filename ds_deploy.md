@@ -1,7 +1,7 @@
 # spark/pico 部署与验收计划（Wave 12）
 
 > 日期：2026-12-13
-> 状态：已部署；API/smoke/性能通过，fabric 硬件重传计数仍为 HOLD
+> 状态：已部署 heretic；API/smoke/性能通过；官方 128 KiB hairpin pacing 修复后零新增 drop/retransmit
 > 源码：`spark/pico` 分支 `main`；本地适配基线 `73ea106`，合入官方
 > `offical/main` 的 Wave 12（`fa535b1`）
 > 部署形态：父级 `spark/deploy.sh` + Pico 自带 `build-pico.sh` /
@@ -24,13 +24,14 @@
 | 共享环 | `USE_HAIRPIN=1`、`DSGB10_RING_DIRECT=3`、`DSGB10_RING_RSBAL=1` |
 | 端口/key | `127.0.0.1,192.168.2.180:8888` / `deepseek` |
 | 上下文/槽位 | `MAX_CTX=1048576`、`SLOTS=126`、`BIG_SLOTS=1`、`WIDE_ROWS=640` |
-| 模型变体 | 默认 `official`；`abliterated` 仅作为显式 variant |
-| 资产根 | `/opt/models/pico/DeepSeek-V4.1-Flash-1017` |
+| 模型 | `deepseek-ai/DeepSeek-V4.1-Flash-1017-heretic` |
+| 模型变体 | 全量 heretic checkpoint 按 `official` 转换路径处理；不再使用 overlay |
+| 资产根 | `/opt/models/pico/DeepSeek-V4.1-Flash-1017-heretic` |
 | runtime | `/opt/runtime_assets/pico` |
 | 启动门禁 | 四机 `MemAvailable >= 100 GiB`；Pico session store `>= 8 GiB` |
 | 切换互斥 | `8888` 同时只允许一个目标；入口不自动停止其他 target |
-| 本轮结果 | c1 OFF `138.0 tok/s`；c24 `521.3 tok/s`；960K cold `14,629.1 tok/s`；1M cached TTFT `0.338s` |
-| fabric 边界 | 请求与 smoke 通过，但 benchmark 期间 `packet_seq_err/out_of_sequence/retrans` 有增量，不宣称 zero-new-drop |
+| 本轮结果 | heretic c1 OFF `152.5 tok/s`；c24 `519.9 tok/s`；960K cold `14,604.7 tok/s`；1M cached TTFT `0.322s` |
+| fabric 修复 | ConnectX-7 hairpin RQ SRAM overflow；采用官方 64 KiB segment / 128 KiB in-flight pacing，940K 复测全部 `+0` |
 
 ## 1. 边界与原则
 
@@ -140,20 +141,25 @@ engines:
 - `start.sh` 必须导出 `DSGB10_BIN/DSGB10_FRONT_BIN`，否则 supervisor
   会回退到 rsync 已清理的源码 build 路径；
 - `status.sh`/`smoke.sh`/`stop.sh` 与 `start*.sh` 一样支持 `ENV_FILE`。
+- opposite-rank hardware-hairpin WRITE 增加 64 KiB segment、2-inflight
+  `(HCA, peer)` pacing；这是官方
+  [NVIDIA/hyperflare-inference#712](https://github.com/NVIDIA/hyperflare-inference/pull/712)
+  与 [FlashInfer#220](https://github.com/local-inference-lab/flashinfer/pull/220)
+  已验证的修复，不依赖 PFC/DSCP 或 switchdev。
 
 ## 4. 模型与资产
 
-默认使用官方上游：
+当前使用 heretic 全量 checkpoint：
 
 ```text
-/opt/models/deepseek-ai/DeepSeek-V4.1-Flash-1017
+/opt/models/deepseek-ai/DeepSeek-V4.1-Flash-1017-heretic
 ```
 
 Pico 自有资产：
 
 ```text
-/opt/models/pico/DeepSeek-V4.1-Flash-1017/
-├── checkpoint-view/          # 官方 metadata 私有复制 + safetensors 硬链接
+/opt/models/pico/DeepSeek-V4.1-Flash-1017-heretic/
+├── checkpoint-view/          # heretic metadata 私有复制 + safetensors 硬链接
 ├── weights/rank0..3.dsw      # 每 rank 转换产物
 ├── engram-src/               # rank-scoped Engram 与 hashmap
 ├── LINKS.tsv
@@ -211,7 +217,9 @@ ssh chan@192.168.2.180 \
 
 ```bash
 ssh chan@192.168.2.180 \
-  'cd /opt/doc/spark/pico && ./prepare-pico-assets.sh --variant official'
+  "cd /opt/doc/spark/pico && ./prepare-pico-assets.sh --variant official \
+    --checkpoint /opt/models/deepseek-ai/DeepSeek-V4.1-Flash-1017-heretic \
+    --asset-root /opt/models/pico/DeepSeek-V4.1-Flash-1017-heretic"
 ```
 
 生成 asset `MANIFEST.sha256` 后回填
@@ -313,26 +321,26 @@ Pico 的 `stop-pico.sh` 只停止 `dsfront`、`dsgb10_rank`、supervisor 和
 | --- | --- |
 | 源码 | merge commit `c650394`，官方 Wave 12 `fa535b1` |
 | build | `pico-wave12` |
-| `dsgb10_rank` | `85c601ee8282674ac1b764eeb445fcf38565cadb988cbc23cb3b45509c77eb34` |
+| `dsgb10_rank` | `8a243b3fceba9c7e6ba6bf7f736050569ae62492833aad04ffebaa0ef3e16a0c` |
 | `dsfront` | `28f1a1c04bc0be621422011c0a6df3a2c51e5a5f359e22db19b569aaad8d1fd2` |
-| build manifest | `7afcf6c9e4192537db66d9881c6debf2b55213f91a120e666f73517db11c3448` |
-| asset manifest | `1315779b0821cecbcfaab0a63d23054f432f835c31da91ab81b8ff8e42dd6444` |
+| build manifest | `af8cb7a18db4d365aeb53d8bf378f6639836d648ffdca30204715c2be85a43e9` |
+| asset manifest | `0fbfd531d195c419d95b3db29ad7ab6af76f53a436b3cc9fa11da21374bfcd9a` |
 | rank shard | `77,719,715,840` bytes/rank；4/4 分发并 SHA 验证 |
 
 ### 8.2 Runtime
 
 | 项 | 结果 |
 | --- | --- |
-| state | serving since `2026-12-13 07:32:04`，0 restarts |
-| supervisor / front / rank0 | `306568` / `306595` / `310722` |
+| state | serving since `2026-12-13 08:42:42`，0 restarts |
+| supervisor / front / rank0 | `1289131` / `1289190` / `1292163` |
 | `/health` | 200 |
 | `/v1/models` 无 key / key | 401 / 200 |
 | `/metrics` 无 key / key | 401 / 200 |
-| model | `deepseek-v4.1-flash`，`max_model_len=1048576` |
+| model | `deepseek-ai/DeepSeek-V4.1-Flash-1017-heretic`；API alias `deepseek-v4.1-flash`，`max_model_len=1048576` |
 | smoke | thinking OFF / ON / tool calling 全 PASS |
 | ring 日志 | `direct to the opposite rank (ring hairpin, no relays)` |
 | session store | `12.00 GiB/rank`；benchmark 全程 spill `0.0 GiB` |
-| 内存峰值 | A `115.55 GiB`，B `118.37 GiB` |
+| 内存峰值 | A `115.58 GiB`，B `118.33 GiB` |
 
 ### 8.3 性能
 
@@ -340,46 +348,72 @@ Pico 的 `stop-pico.sh` 只停止 `dsfront`、`dsgb10_rank`、supervisor 和
 
 | streams | per-stream tok/s | aggregate tok/s | TTFT p95 | SLO |
 | ---: | ---: | ---: | ---: | --- |
-| 1 | 138.0 | 133.4 | 132.8 ms | PASS |
-| 8 | 44.3 | 263.0 | 374.1 ms | PASS |
-| 20 | 32.8 | 477.0 | 307.3 ms | PASS |
-| 24 | 28.4 | 521.3 | 340.1 ms | PASS |
+| 1 | 152.5 | 146.6 | 141.8 ms | PASS |
+| 8 | 41.0 | 260.0 | 361.1 ms | PASS |
+| 20 | 29.8 | 471.1 | 319.1 ms | PASS |
+| 24 | 29.5 | 519.9 | 321.6 ms | PASS |
 
 **Thinking ON**
 
 | streams | per-stream tok/s | aggregate tok/s | TTFT p95 | SLO |
 | ---: | ---: | ---: | ---: | --- |
-| 1 | 135.0 | 132.4 | 116.9 ms | PASS |
-| 8 | 40.2 | 245.0 | 269.2 ms | PASS |
-| 20 | 26.9 | 418.9 | 409.2 ms | PASS |
+| 1 | 157.1 | 152.5 | 150.9 ms | PASS |
+| 8 | 45.2 | 255.0 | 249.7 ms | PASS |
+| 20 | 28.3 | 417.5 | 398.5 ms | PASS |
 
 **Prefill / context**
 
 | prompt | cold tok/s | cold TTFT | decode tok/s | cache hit | cached TTFT |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 15,707 | 14,329.6 | 1.096 s | 105.1 | 97.8% | 0.159 s |
-| 31,387 | 15,251.4 | 2.058 s | 100.6 | 97.88% | 0.177 s |
-| 62,747 | 16,125.1 | 3.891 s | 104.9 | 99.55% | 0.152 s |
-| 125,467 | 15,966.2 | 7.858 s | 101.1 | 99.57% | 0.191 s |
-| 250,907 | 15,941.9 | 15.739 s | 101.4 | 99.58% | 0.235 s |
-| 501,787 | 15,600.8 | 32.164 s | 97.3 | 99.79% | 0.276 s |
-| 960,427 | 14,629.1 | 65.652 s | 93.0 | 99.9% | 0.338 s |
+| 15,707 | 15,031.5 | 1.045 s | 101.7 | 97.8% | 0.164 s |
+| 31,387 | 15,981.2 | 1.964 s | 106.0 | 97.88% | 0.177 s |
+| 62,747 | 16,325.5 | 3.843 s | 101.6 | 99.55% | 0.163 s |
+| 125,467 | 16,525.8 | 7.592 s | 99.9 | 99.57% | 0.196 s |
+| 250,907 | 16,318.6 | 15.376 s | 101.7 | 99.58% | 0.258 s |
+| 501,787 | 15,756.0 | 31.847 s | 97.3 | 99.79% | 0.278 s |
+| 960,427 | 14,604.7 | 65.761 s | 93.9 | 99.9% | 0.322 s |
 
 原始结果：
 
-- `spark/pico/results/2026-12-13-wave12-site/wave12-site-bench.json`
-- `spark/pico/results/2026-12-13-wave12-site/deployment-record.json`
+- `spark/pico/results/2026-12-13-wave12-site/heretic-context.json`
+- `spark/pico/results/2026-12-13-wave12-site/heretic-concurrency.json`
+- `spark/pico/results/2026-12-13-wave12-site/heretic-deployment-record.json`
+- `spark/pico/results/2026-12-13-wave12-site/hairpin-pacing-record.json`
 - `spark/pico/results/2026-12-13-wave12-site/{build,start*,smoke,status,full-bench}.log`
 
-### 8.4 HOLD：fabric 重传/乱序计数
+### 8.4 官方根因与修复：ConnectX-7 hairpin RQ SRAM
 
-`sparkring fabric verify` 与 contract 均为通过，smoke/benchmark 请求也全部
-完成；但 benchmark 期间 head 的 ConnectX 硬件计数出现增量：
+官方 NVIDIA PR 明确记录：ConnectX-7 hardware hairpin 的 transit packet
+经过 512 KiB internal `mlx5e` hairpin RQ SRAM，multi-MB pipelined
+reduce-scatter/all-gather/varlen RDMA WRITE 会在 pause frames 生效前溢出。
+修复不是 PFC、DSCP、MTU 或 host RX ring，而是把 multi-hop writes 切成
+`<=64 KiB` signaled segments，并限制每个 `(HCA, peer)` 最多 2 个
+in-flight segments（128 KiB）；1-hop direct writes 保持 unpaced。
 
-- `packet_seq_err`：domain0 f0 约 `+847`，domain1 f1 约 `+1376`；
-- `out_of_sequence`：约 `+775` / `+967`；
-- `roce_adp_retrans`：约 `+69` / `+72`。
+本站最小移植位于
+`spark/pico/ds41f-4xgx10-switchless/engine/comm/ring.cpp` 的
+`post_opp_paced`：只对 opposite-rank/hairpin 路径启用，邻居直连不变。
 
-因此本轮性能可接受，但 **不能宣称 zero-new-drop**。这属于共享
-SparkRing/fabric 调优问题，不在 target launcher 内修改；后续需要单独
-做 fabric counter 对照和调优窗口，不得让 Pico 自带第二套 ring/relay。
+验证：heretic 960,427-token cold prefill，四机 8 个 netdev 的
+`rx_out_of_buffer` 全部 `+0`；四个 HCA 的 `packet_seq_err`、
+`out_of_sequence`、`roce_adp_retrans` 全部 `+0`。修复前同负载为
+每口 `+7k..+21k` drops 和 `+300..+800` retransmit/sequence errors。
+证据见 `roce-pressure-heretic-before.json`、
+`roce-pressure-heretic-after.json`、`roce-pressure-heretic-delta.json`。
+
+### 8.5 Host QoS 残留清理
+
+四机 16 个 fabric 口已核对为原始状态：PFC 全 0、receive buffer 前缀
+`0,523296,0,0,0,0,0,0`、`prio_tc=1,0,2,3,4,5,6,7`、RX ring `1024`、
+coalescing `8/128`、无自定义 qdisc；`spark-roce-qos` unit/脚本/dispatcher
+在四机均不存在。证据见 `roce-cleanup-record.json`。旧 official Pico
+资产 `/opt/models/pico/DeepSeek-V4.1-Flash-1017` 已从四机删除，
+current runtime 仅保留 heretic 资产；旧 official ngram/Engram 目录已不存在。
+
+spark-a 作为 head 只需本机 rank0 资产；rank1–3 权重、Engram 和对应运行时
+symlink 已在 worker 分发并校验后删除。`/opt/models/pico` 从约 `954G`
+降到约 `595G`，rank1–3 的完整副本仍保留在 spark-b/c/d。head 保留
+rank0 权重、rank0 Engram、hashmap、CF_MLP、checkpoint-view 和完整
+`MANIFEST.sha256` 供审计/重建。证据见 `head-asset-prune-record.json`。
+若之后重跑 `prepare-pico-assets.sh`，它会按设计在 head 重建缺失的
+rank1–3；分发完成后需再次执行同样的 head prune。

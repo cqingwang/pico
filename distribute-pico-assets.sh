@@ -6,7 +6,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PARENT_ROOT="$(cd "$ROOT/.." && pwd)"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 CONFIG_FILE="${CONFIG_FILE:-$PARENT_ROOT/config.yaml}"
-ASSET_ROOT="/opt/models/pico/DeepSeek-V4.1-Flash-1017"
+ASSET_ROOT="${PICO_ASSET_ROOT:-/opt/models/pico/DeepSeek-V4.1-Flash-1017-heretic}"
 RUNTIME_ASSETS="${RUNTIME_ASSETS:-/opt/runtime_assets/pico}"
 ENGRAM_ROOT="$RUNTIME_ASSETS/engram"
 

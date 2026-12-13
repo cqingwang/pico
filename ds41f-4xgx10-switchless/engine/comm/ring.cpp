@@ -13,6 +13,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -135,7 +136,14 @@ struct Link {
   PeerInfo me{}, peer{};
   uint32_t max_inline = 0;
   int unsignaled = 0;
+  int outstanding = 0;
 };
+
+// ConnectX-7 hardware-hairpin transit passes through a 512 KiB internal mlx5e
+// hairpin RQ SRAM. Keep each HCA/peer below 128 KiB in flight so multi-MB
+// opposite-rank writes cannot overflow it before Global Pause reacts.
+constexpr uint32_t kHairpinSegBytes = 64u * 1024u;
+constexpr int kHairpinMaxOutstanding = 2;
 
 enum WrKind : uint64_t { kWrDirect = 0, kWrRelayToPrev = 1, kWrRelayToNext = 2, kWrStat = 3 };
 inline uint64_t wr_id(WrKind k, uint64_t seq) { return (uint64_t(k) << 56) | seq; }
@@ -437,6 +445,7 @@ struct Ring::Impl {
   int poll(Link& l);
   void post_direct(uint64_t seq, uint32_t n, uint32_t op);
   void post_opp(uint64_t seq, uint32_t n, uint32_t op);
+  bool post_opp_paced(uint64_t seq, uint32_t n, uint32_t op, uint32_t off, uint32_t len, bool split);
   void post_relay(bool to_prev, uint64_t seq, uint32_t n, uint32_t op);
   void loopback_loop();
 };
@@ -693,6 +702,7 @@ int Ring::Impl::poll(Link& l) {
       if (++P.cqes == P.chains) P.sent_ns = now_ns();
     }
   }
+  l.outstanding = std::max(0, l.outstanding - n);
   return n;
 }
 
@@ -708,6 +718,10 @@ bool Ring::Impl::post_chain(Link& l, ibv_send_wr* wrs, int n) {
     wrs[n - 1].send_flags |= IBV_SEND_SIGNALED;
     l.unsignaled = 0;
   }
+  int signaled = 0;
+  for (int i = 0; i < n; i++) {
+    if (wrs[i].send_flags & IBV_SEND_SIGNALED) signaled++;
+  }
   ibv_send_wr* bad = nullptr;
   for (;;) {
     timespec t0, t1;
@@ -716,7 +730,10 @@ bool Ring::Impl::post_chain(Link& l, ibv_send_wr* wrs, int n) {
     clock_gettime(CLOCK_MONOTONIC_RAW, &t1);
     st.post_calls++;
     st.post_ns += (t1.tv_sec - t0.tv_sec) * 1000000000ull + (t1.tv_nsec - t0.tv_nsec);
-    if (!e) return true;
+    if (!e) {
+      l.outstanding += signaled;
+      return true;
+    }
     if (e != ENOMEM) die("comm: post_send: %s", strerror(e));
     st.post_retries++;
     poll(l);
@@ -856,6 +873,84 @@ void Ring::Impl::post_direct(uint64_t seq, uint32_t n, uint32_t op) {
   st.posted++;
 }
 
+// Pace writes that traverse an intermediate ConnectX-7 hardware hairpin. Each
+// domain has one HCA/peer path; keep at most two signaled 64 KiB segments in
+// flight there, and append the readiness flag(s) only to the final segment.
+bool Ring::Impl::post_opp_paced(uint64_t seq, uint32_t n, uint32_t op, uint32_t off,
+                                uint32_t len, bool split) {
+  const int p = seq % kSlots;
+  const uint8_t* mine = base + L.send[p];
+  struct Part {
+    Link* l = nullptr;
+    const uint8_t* data = nullptr;
+    uint64_t remote_off = 0;
+    uint64_t flag_off = 0;
+    int flag_slot = 0;
+    bool flag_pair = false;
+    uint32_t total = 0;
+    uint32_t sent = 0;
+    bool done = true;
+  };
+  Part parts[2];
+  int nparts = 0;
+  if (split) {
+    const uint32_t h = split_at(len);
+    parts[0] = {&to_opp[0], mine + off, L.opp[p] + off, L.flag(p, kOpp0), 0, false, h, 0, h == 0};
+    parts[1] = {&to_opp[1], mine + off + h, L.opp[p] + off + h, L.flag(p, kOpp1), 0, false,
+                len - h, 0, len == h};
+    nparts = 2;
+  } else {
+    parts[0] = {&to_opp[opt.relay_domain], mine + off, L.opp[p] + off, L.flag(p, kOpp0), 0, true,
+                len, 0, len == 0};
+    nparts = 1;
+  }
+
+  for (;;) {
+    bool all_done = true;
+    bool progressed = false;
+    for (int i = 0; i < nparts; i++) {
+      Part& part = parts[i];
+      if (part.done) continue;
+      all_done = false;
+      Link& l = *part.l;
+      while (l.outstanding >= kHairpinMaxOutstanding) {
+        if (!poll(l)) break;
+        progressed = true;
+      }
+      if (l.outstanding >= kHairpinMaxOutstanding) continue;
+
+      const uint32_t remaining = part.total - part.sent;
+      const uint32_t segment = std::min(remaining, kHairpinSegBytes);
+      const bool last = segment == remaining;
+      Chain c;
+      c.write(l, part.data + part.sent, segment, part.remote_off + part.sent);
+      if (last) {
+        if (part.flag_pair) {
+          c.set_flag_pair(l, seq, n, op, part.flag_off);
+        } else {
+          c.set_flag(l, 0, seq, n, op, part.flag_off);
+        }
+      }
+      // Every segment carries a completion so the fixed outstanding cap is real,
+      // not just an assumption about unsignaled work.
+      c.wr[c.n - 1].send_flags |= IBV_SEND_SIGNALED;
+      stat_sig(c.wr[c.n - 1], seq);
+      post_chain(l, c.wr, c.n);
+      part.sent += segment;
+      part.done = last;
+      progressed = true;
+    }
+    if (all_done) return true;
+    if (!progressed) {
+      bool polled = false;
+      for (int i = 0; i < nparts; i++) {
+        if (!parts[i].done && poll(*parts[i].l) > 0) polled = true;
+      }
+      if (!polled) sched_yield();
+    }
+  }
+}
+
 // Direct mode: this rank's contribution (reduce-scatter: the opposite rank's quarter) straight into the
 // opposite rank's opp buffer, at the offsets the relays would have used, then the two flags the relays
 // would have set. Small ones go as one write on opt.relay_domain, so the two NIC functions share the
@@ -867,6 +962,10 @@ void Ring::Impl::post_opp(uint64_t seq, uint32_t n, uint32_t op) {
   if (op == kOpReduceScatter) {
     len = n / 4;
     off = (rank + 2) % kRanks * len;
+  }
+  if (len > kHairpinSegBytes) {
+    post_opp_paced(seq, n, op, off, len, n >= opt.split_domains_from);
+    return;
   }
   static_assert(kOpp1 == kOpp0 + 1, "the opp flags must be neighbours");
   if (n < opt.split_domains_from) {

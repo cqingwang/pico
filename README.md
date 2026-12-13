@@ -17,6 +17,11 @@
 
 Complete, reproducible **4× NVIDIA DGX Spark** recipe and standalone **Pico v2 (`spark-max` Wave 12 Final)** fork for **`deepseek-ai/DeepSeek-V4.1-Flash-1017`** (official or Keys-abliterated `wo_b` L10–35 overlay) over a **switchless 200G ConnectX-7 RoCEv2 ring**:
 
+> **This site override (2026-12-13):** the active checkpoint is
+> `deepseek-ai/DeepSeek-V4.1-Flash-1017-heretic`, a full 48-shard
+> checkpoint converted through the standard `official` path. The OpenAI
+> model alias remains `deepseek-v4.1-flash`.
+
 - **90.02 / 100 (`max`) & 88.11 / 100 (`low`) OpenLLMs Intelligence Index v1 (`1,108` items, Seed `20261202`, `T=1.0, p=1.0`, `0/0/0/0/0` integrity):** First local 4× DGX Spark build to break `90.0` (`+12.77` pts vs Wave 11 `low` `75.34`, `+1.53` pts & **2.05× faster** vs 100% Exact-FP8 W12B `88.49`) — hitting **`96.67%` AIME 2025+2026 (`58/60`)**, **`90.40%` GPQA Diamond**, **`80.00%` APPS-Competition**, **`99.39%` HumanEval-164**, **`98.15%` IFEval (`low`, `97.0%` strict)**, and **`82.42%` BFCL v3 (`low`)** with **`0` DSML leaks, `0` empty replies, `0` truncations, and `0` errors** across `5.03M` tokens!
 - **Float32 Gumbel-Max `+INF` Bug Fix + Bit-Exact `DSGB10_CERT=2` Certified LM-Head (`7630149`, `75f8a37`):** Eliminated the upstream `((float)(0xFFFFFF) + 0.5f) * 2^-24 == 1.0f` `+INF` token corruption bug (`0` CJK leaks at model-card `T=1.0, top_p=1.0`), cut matched-prefix decode KL `-74.7%` (`0.1061 -> 0.02689 nats`, `PPL 1.1162`), and added Cauchy-Schwarz **bit-exact Gumbel-max LM-head pruning (`DSGB10_CERT=2`)** — pruning **96.3%–99.6%** of BF16X LM-head CTAs at `T=1.0, p=1.0` with **`0 / 35,384` rank-row mismatches** (`13.3×` safety margin) and 100% bit-identical CRC32 outputs.
 - **High-Throughput Lossless Serving (`c=1` to `126` Concurrent Users + `1M` Context):**
@@ -24,7 +29,7 @@ Complete, reproducible **4× NVIDIA DGX Spark** recipe and standalone **Pico v2 
   - **Concurrency & 1M Context (`standard_bench`):** Thinking OFF holds Goodput SLO (`TTFT p95 < 2s` & `> 15 tok/s/stream`) through **`96u` at `1,521.7 tok/s`** (`17.7/u`, `1.30 s` p95 TTFT; `126u` peaks at **`1,653.0 tok/s`** [`14.86/u`, `1.66 s` p95] in the full sweep and **`1,676.8 tok/s`** [`15.0/u`] isolated); Thinking ON passes SLO through **`80u` at `1,207.4 tok/s`** (`16.2/u`, `1.38 s` p95 TTFT; `126u` peaks at **`1,410.2 tok/s`**, or **`1,443.1 tok/s`** with opt-in `DSGB10_DRAFT_WIDE_ND=64:4,80:3`); cold prefill reaches **`16,297` OFF / `16,386` ON tok/s**, and **1M context (`846,432` tokens)** hits **`14,744 tok/s` cold (`57.4 s`), `0.289 s` cached TTFT (`2.93M eff tok/s`, `100%` hit), `130.1 tok/s` decode, and `0.0 MiB` swap** with **100% RULER MN (`16/16`) & QA (`4/4`)**.
 - **Opt-In `R5-A@300` Recurrent-Depth Looping (`d=2`, `6e9bfdd`) & Nighttime Dreaming (`pico-dream` Tiers 1+2+3, `ac4b05a`):** Default `DeepSeek-V4.1-Flash-1017` runs untouched `d=1` (`0%` overhead); opt-in `DeepSeek-V4.1-Flash-1017-loop` / `loop_depth: 2` executes two latent core passes (`L24..35` with isolated per-pass SWA KV rings + 8-site stem LoRA). `dreaming/pico_dream.py` defaults to zero-downtime Tier 2 consolidation (episodic memory + context distillation + prefix-cache warming) with opt-in gated Tier 3 LoRA maintenance & automated canary rollback.
 - **KV-Cached Thinking Reserve, Hardened DSML Parser & Formal Property Tests (`7630149`, `75f8a37`):** Seamless `--thinking-reserve 8192` wrap-up eliminates empty replies; hardened `StreamParser` recovers stuttered/malformed DSML blocks (`53/53` Rust tests PASS including 160-trial chunk-invariance UTF-8 fuzzing); CUDA `wave12_invariants_test` formally checks `2^20` Gumbel draws (`mean=0.5767, var=1.6405`), `10,000` adversarial `CERT=2` trials (`0` mismatches), and `spec_batch_test` (`39.9M` checks, `0` failed).
-- **Hardware ConnectX-7 ASIC Hairpin (`DSGB10_RING_DIRECT=3`):** Eliminates CPU relays on a switchless 4-Spark ring (`2.30 µs` 2-hop RDMA latency, `13.0 GB/s` per domain, **0 drops / 0 software packets**).
+- **Hardware ConnectX-7 ASIC Hairpin (`DSGB10_RING_DIRECT=3`):** Eliminates CPU relays on a switchless 4-Spark ring (2.30 µs 2-hop RDMA latency, 13.0 GB/s per domain, **0 drops / 0 software packets**). Multi-hop opposite-rank writes are paced to 64 KiB segments with at most two in flight per `(HCA, peer)` (128 KiB), matching the official NVIDIA/ConnectX-7 hairpin RQ SRAM fix.
 
 Live benchmark dashboard: **https://openllms.bonellisystems.com/** ([markdown mirror](https://openllms.bonellisystems.com/dashboard.md))  
 Full benchmark report & raw telemetry: [results/BENCHMARK_REPORT.md](results/BENCHMARK_REPORT.md) · [results/decode_workloads.json](results/decode_workloads.json) · [results/full-bench.json](results/full-bench.json) · [results/kl_comparison.json](results/kl_comparison.json).  
@@ -89,8 +94,10 @@ Builds `dsgb10_rank`, `dsw_convert`, `engram_pack`, `ring_test` (CUDA 13 `sm_121
 ### 3. Download, Convert & Distribute Weights
 
 ```bash
-# Official DeepSeek-V4.1-Flash-1017:
-./prepare-weights.sh --official
+# This site: full heretic checkpoint (no overlay; site-managed assets):
+./prepare-pico-assets.sh --variant official \
+  --checkpoint /opt/models/deepseek-ai/DeepSeek-V4.1-Flash-1017-heretic \
+  --asset-root /opt/models/pico/DeepSeek-V4.1-Flash-1017-heretic
 
 # Or official + Keys abliterated wo_b L10-35 overlay (drowzeys/keys-DeepSeek-V4.1-Flash-1017-Abliterated):
 ./prepare-weights.sh --abliterated

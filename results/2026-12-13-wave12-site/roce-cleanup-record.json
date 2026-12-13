@@ -1,0 +1,556 @@
+{
+  "expected": {
+    "pfc": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "receive_buffer_prefix": "0,523296,0,0,0,0,0,0",
+    "prio_tc": [
+      1,
+      0,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "rx_ring": 1024,
+    "rx_usecs": 8,
+    "rx_frames": 128,
+    "adaptive_rx": [
+      "off",
+      "n/a"
+    ],
+    "roce_qos_unit": "absent"
+  },
+  "hosts": {
+    "spark-a": {
+      "interfaces": {
+        "enp1s0f0np0": {
+          "trust": "pcp",
+          "pfc": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "receive_buffer": "0,523296,0,0,0,0,0,0,max_buffer_size=2041344",
+          "prio_tc": [
+            1,
+            0,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "rx_ring": 1024,
+          "adaptive_rx": "n/a",
+          "rx_usecs": 8,
+          "rx_frames": 128,
+          "root_qdisc": "qdisc mq 0: root",
+          "clean": true
+        },
+        "enp1s0f1np1": {
+          "trust": "pcp",
+          "pfc": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "receive_buffer": "0,523296,0,0,0,0,0,0,max_buffer_size=2041344",
+          "prio_tc": [
+            1,
+            0,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "rx_ring": 1024,
+          "adaptive_rx": "n/a",
+          "rx_usecs": 8,
+          "rx_frames": 128,
+          "root_qdisc": "qdisc mq 0: root",
+          "clean": true
+        },
+        "enP2p1s0f0np0": {
+          "trust": "pcp",
+          "pfc": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "receive_buffer": "0,523296,0,0,0,0,0,0,max_buffer_size=2041344",
+          "prio_tc": [
+            1,
+            0,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "rx_ring": 1024,
+          "adaptive_rx": "n/a",
+          "rx_usecs": 8,
+          "rx_frames": 128,
+          "root_qdisc": "qdisc mq 0: root",
+          "clean": true
+        },
+        "enP2p1s0f1np1": {
+          "trust": "pcp",
+          "pfc": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "receive_buffer": "0,523296,0,0,0,0,0,0,max_buffer_size=2041344",
+          "prio_tc": [
+            1,
+            0,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "rx_ring": 1024,
+          "adaptive_rx": "n/a",
+          "rx_usecs": 8,
+          "rx_frames": 128,
+          "root_qdisc": "qdisc mq 0: root",
+          "clean": true
+        }
+      },
+      "roce_qos": {
+        "found": [
+          "not-found"
+        ],
+        "unit": "absent"
+      }
+    },
+    "spark-b": {
+      "interfaces": {
+        "enp1s0f0np0": {
+          "trust": "pcp",
+          "pfc": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "receive_buffer": "0,523296,0,0,0,0,0,0,max_buffer_size=2041344",
+          "prio_tc": [
+            1,
+            0,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "rx_ring": 1024,
+          "adaptive_rx": "n/a",
+          "rx_usecs": 8,
+          "rx_frames": 128,
+          "root_qdisc": "qdisc mq 0: root",
+          "clean": true
+        },
+        "enp1s0f1np1": {
+          "trust": "pcp",
+          "pfc": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "receive_buffer": "0,523296,0,0,0,0,0,0,max_buffer_size=2041344",
+          "prio_tc": [
+            1,
+            0,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "rx_ring": 1024,
+          "adaptive_rx": "n/a",
+          "rx_usecs": 8,
+          "rx_frames": 128,
+          "root_qdisc": "qdisc mq 0: root",
+          "clean": true
+        },
+        "enP2p1s0f0np0": {
+          "trust": "pcp",
+          "pfc": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "receive_buffer": "0,523296,0,0,0,0,0,0,max_buffer_size=2041344",
+          "prio_tc": [
+            1,
+            0,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "rx_ring": 1024,
+          "adaptive_rx": "n/a",
+          "rx_usecs": 8,
+          "rx_frames": 128,
+          "root_qdisc": "qdisc mq 0: root",
+          "clean": true
+        },
+        "enP2p1s0f1np1": {
+          "trust": "pcp",
+          "pfc": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "receive_buffer": "0,523296,0,0,0,0,0,0,max_buffer_size=2041344",
+          "prio_tc": [
+            1,
+            0,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "rx_ring": 1024,
+          "adaptive_rx": "n/a",
+          "rx_usecs": 8,
+          "rx_frames": 128,
+          "root_qdisc": "qdisc mq 0: root",
+          "clean": true
+        }
+      },
+      "roce_qos": {
+        "found": [
+          "not-found"
+        ],
+        "unit": "absent"
+      }
+    },
+    "spark-c": {
+      "interfaces": {
+        "enp1s0f0np0": {
+          "trust": "pcp",
+          "pfc": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "receive_buffer": "0,523296,0,0,0,0,0,0,max_buffer_size=2041344",
+          "prio_tc": [
+            1,
+            0,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "rx_ring": 1024,
+          "adaptive_rx": "n/a",
+          "rx_usecs": 8,
+          "rx_frames": 128,
+          "root_qdisc": "qdisc mq 0: root",
+          "clean": true
+        },
+        "enp1s0f1np1": {
+          "trust": "pcp",
+          "pfc": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "receive_buffer": "0,523296,0,0,0,0,0,0,max_buffer_size=2041344",
+          "prio_tc": [
+            1,
+            0,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "rx_ring": 1024,
+          "adaptive_rx": "n/a",
+          "rx_usecs": 8,
+          "rx_frames": 128,
+          "root_qdisc": "qdisc mq 0: root",
+          "clean": true
+        },
+        "enP2p1s0f0np0": {
+          "trust": "pcp",
+          "pfc": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "receive_buffer": "0,523296,0,0,0,0,0,0,max_buffer_size=2041344",
+          "prio_tc": [
+            1,
+            0,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "rx_ring": 1024,
+          "adaptive_rx": "n/a",
+          "rx_usecs": 8,
+          "rx_frames": 128,
+          "root_qdisc": "qdisc mq 0: root",
+          "clean": true
+        },
+        "enP2p1s0f1np1": {
+          "trust": "pcp",
+          "pfc": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "receive_buffer": "0,523296,0,0,0,0,0,0,max_buffer_size=2041344",
+          "prio_tc": [
+            1,
+            0,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "rx_ring": 1024,
+          "adaptive_rx": "n/a",
+          "rx_usecs": 8,
+          "rx_frames": 128,
+          "root_qdisc": "qdisc mq 0: root",
+          "clean": true
+        }
+      },
+      "roce_qos": {
+        "found": [
+          "not-found"
+        ],
+        "unit": "absent"
+      }
+    },
+    "spark-d": {
+      "interfaces": {
+        "enp1s0f0np0": {
+          "trust": "pcp",
+          "pfc": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "receive_buffer": "0,523296,0,0,0,0,0,0,max_buffer_size=2041344",
+          "prio_tc": [
+            1,
+            0,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "rx_ring": 1024,
+          "adaptive_rx": "n/a",
+          "rx_usecs": 8,
+          "rx_frames": 128,
+          "root_qdisc": "qdisc mq 0: root",
+          "clean": true
+        },
+        "enp1s0f1np1": {
+          "trust": "pcp",
+          "pfc": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "receive_buffer": "0,523296,0,0,0,0,0,0,max_buffer_size=2041344",
+          "prio_tc": [
+            1,
+            0,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "rx_ring": 1024,
+          "adaptive_rx": "n/a",
+          "rx_usecs": 8,
+          "rx_frames": 128,
+          "root_qdisc": "qdisc mq 0: root",
+          "clean": true
+        },
+        "enP2p1s0f0np0": {
+          "trust": "pcp",
+          "pfc": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "receive_buffer": "0,523296,0,0,0,0,0,0,max_buffer_size=2041344",
+          "prio_tc": [
+            1,
+            0,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "rx_ring": 1024,
+          "adaptive_rx": "n/a",
+          "rx_usecs": 8,
+          "rx_frames": 128,
+          "root_qdisc": "qdisc mq 0: root",
+          "clean": true
+        },
+        "enP2p1s0f1np1": {
+          "trust": "pcp",
+          "pfc": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "receive_buffer": "0,523296,0,0,0,0,0,0,max_buffer_size=2041344",
+          "prio_tc": [
+            1,
+            0,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "rx_ring": 1024,
+          "adaptive_rx": "n/a",
+          "rx_usecs": 8,
+          "rx_frames": 128,
+          "root_qdisc": "qdisc mq 0: root",
+          "clean": true
+        }
+      },
+      "roce_qos": {
+        "found": [
+          "not-found"
+        ],
+        "unit": "absent"
+      }
+    }
+  },
+  "clean": true
+}

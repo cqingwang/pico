@@ -1,0 +1,173 @@
+{
+  "t": 1797148511.7403,
+  "hosts": {
+    "spark-a": {
+      "eth": {
+        "enp1s0f0np0": {
+          "rx_out_of_buffer": 0,
+          "rx_packets": 4395594
+        },
+        "enp1s0f1np1": {
+          "rx_out_of_buffer": 0,
+          "rx_packets": 2037529
+        },
+        "enP2p1s0f0np0": {
+          "rx_out_of_buffer": 42964,
+          "rx_packets": 24902
+        },
+        "enP2p1s0f1np1": {
+          "rx_out_of_buffer": 65499,
+          "rx_packets": 115999
+        }
+      },
+      "rdma": {
+        "rocep1s0f0": {
+          "packet_seq_err": 2014,
+          "out_of_sequence": 1573,
+          "roce_adp_retrans": 184
+        },
+        "rocep1s0f1": {
+          "packet_seq_err": 0,
+          "out_of_sequence": 0,
+          "roce_adp_retrans": 0
+        },
+        "roceP2p1s0f0": {
+          "packet_seq_err": 0,
+          "out_of_sequence": 0,
+          "roce_adp_retrans": 0
+        },
+        "roceP2p1s0f1": {
+          "packet_seq_err": 2550,
+          "out_of_sequence": 2459,
+          "roce_adp_retrans": 148
+        }
+      }
+    },
+    "spark-b": {
+      "eth": {
+        "enp1s0f0np0": {
+          "rx_out_of_buffer": 39195,
+          "rx_packets": 2872875
+        },
+        "enp1s0f1np1": {
+          "rx_out_of_buffer": 52883,
+          "rx_packets": 54808563
+        },
+        "enP2p1s0f0np0": {
+          "rx_out_of_buffer": 0,
+          "rx_packets": 18082
+        },
+        "enP2p1s0f1np1": {
+          "rx_out_of_buffer": 0,
+          "rx_packets": 18062
+        }
+      },
+      "rdma": {
+        "rocep1s0f0": {
+          "packet_seq_err": 1647,
+          "out_of_sequence": 3702,
+          "roce_adp_retrans": 41
+        },
+        "rocep1s0f1": {
+          "packet_seq_err": 0,
+          "out_of_sequence": 0,
+          "roce_adp_retrans": 0
+        },
+        "roceP2p1s0f0": {
+          "packet_seq_err": 0,
+          "out_of_sequence": 0,
+          "roce_adp_retrans": 0
+        },
+        "roceP2p1s0f1": {
+          "packet_seq_err": 1794,
+          "out_of_sequence": 3103,
+          "roce_adp_retrans": 79
+        }
+      }
+    },
+    "spark-c": {
+      "eth": {
+        "enp1s0f0np0": {
+          "rx_out_of_buffer": 90638,
+          "rx_packets": 1991877
+        },
+        "enp1s0f1np1": {
+          "rx_out_of_buffer": 33691,
+          "rx_packets": 34680435
+        },
+        "enP2p1s0f0np0": {
+          "rx_out_of_buffer": 0,
+          "rx_packets": 115766
+        },
+        "enP2p1s0f1np1": {
+          "rx_out_of_buffer": 0,
+          "rx_packets": 77276
+        }
+      },
+      "rdma": {
+        "rocep1s0f0": {
+          "packet_seq_err": 0,
+          "out_of_sequence": 0,
+          "roce_adp_retrans": 0
+        },
+        "rocep1s0f1": {
+          "packet_seq_err": 1572,
+          "out_of_sequence": 2019,
+          "roce_adp_retrans": 131
+        },
+        "roceP2p1s0f0": {
+          "packet_seq_err": 2455,
+          "out_of_sequence": 2552,
+          "roce_adp_retrans": 100
+        },
+        "roceP2p1s0f1": {
+          "packet_seq_err": 0,
+          "out_of_sequence": 0,
+          "roce_adp_retrans": 0
+        }
+      }
+    },
+    "spark-d": {
+      "eth": {
+        "enp1s0f0np0": {
+          "rx_out_of_buffer": 0,
+          "rx_packets": 18844369
+        },
+        "enp1s0f1np1": {
+          "rx_out_of_buffer": 0,
+          "rx_packets": 20499652
+        },
+        "enP2p1s0f0np0": {
+          "rx_out_of_buffer": 66916,
+          "rx_packets": 62890
+        },
+        "enP2p1s0f1np1": {
+          "rx_out_of_buffer": 56217,
+          "rx_packets": 62868
+        }
+      },
+      "rdma": {
+        "rocep1s0f0": {
+          "packet_seq_err": 0,
+          "out_of_sequence": 0,
+          "roce_adp_retrans": 0
+        },
+        "rocep1s0f1": {
+          "packet_seq_err": 3701,
+          "out_of_sequence": 1648,
+          "roce_adp_retrans": 167
+        },
+        "roceP2p1s0f0": {
+          "packet_seq_err": 3100,
+          "out_of_sequence": 1794,
+          "roce_adp_retrans": 156
+        },
+        "roceP2p1s0f1": {
+          "packet_seq_err": 0,
+          "out_of_sequence": 0,
+          "roce_adp_retrans": 0
+        }
+      }
+    }
+  }
+}

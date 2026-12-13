@@ -1,0 +1,401 @@
+{
+  "date": "2026-12-13",
+  "target": "pico",
+  "model": {
+    "id": "deepseek-ai/DeepSeek-V4.1-Flash-1017-heretic",
+    "served_alias": "deepseek-v4.1-flash",
+    "source": "/opt/models/deepseek-ai/DeepSeek-V4.1-Flash-1017-heretic",
+    "asset_root": "/opt/models/pico/DeepSeek-V4.1-Flash-1017-heretic",
+    "asset_manifest_sha256": "0fbfd531d195c419d95b3db29ad7ab6af76f53a436b3cc9fa11da21374bfcd9a",
+    "conversion": "full checkpoint converted through official variant; no overlay"
+  },
+  "build": {
+    "build_id": "pico-wave12",
+    "dsgb10_rank_sha256": "8a243b3fceba9c7e6ba6bf7f736050569ae62492833aad04ffebaa0ef3e16a0c",
+    "dsfront_sha256": "28f1a1c04bc0be621422011c0a6df3a2c51e5a5f359e22db19b569aaad8d1fd2",
+    "build_manifest_sha256": "af8cb7a18db4d365aeb53d8bf378f6639836d648ffdca30204715c2be85a43e9"
+  },
+  "runtime": {
+    "serving_since": "2026-12-13 08:42:42",
+    "supervisor_pid": 1289131,
+    "dsfront_pid": 1289190,
+    "rank0_pid": 1292163,
+    "health": 200,
+    "models_without_key": 401,
+    "models_with_key": 200,
+    "metrics_without_key": 401,
+    "metrics_with_key": 200,
+    "session_store_gib_per_rank": 12.0,
+    "restarts": 0,
+    "ring": "direct to the opposite rank (ring hairpin, no relays)",
+    "smoke": "thinking off/on/tool calling PASS"
+  },
+  "performance": {
+    "context_file": "heretic-context.json",
+    "concurrency_file": "heretic-concurrency.json",
+    "context_1m": {
+      "label": "~1M",
+      "target_tokens": 980000,
+      "cold": {
+        "ptok": 960427,
+        "cached_tokens": 0,
+        "cache_hit_pct": 0.0,
+        "ttft_s": 65.761,
+        "prefill_tok_s": 14604.7,
+        "decode_ctok": 256,
+        "decode_tok_s": 93.9,
+        "itl_ms": {
+          "p50": 0.03,
+          "p95": 29.07,
+          "p99": 37.04,
+          "mean_per_tok_ms": 10.65
+        }
+      },
+      "cached": {
+        "ptok": 960425,
+        "cached_tokens": 959488,
+        "cache_hit_pct": 99.9,
+        "ttft_s": 0.322,
+        "eff_prefill_tok_s": 2983966.8
+      },
+      "peak_mem": {
+        "spark1": {
+          "total_gib": 125.29,
+          "avail_gib": 9.71,
+          "used_gib": 115.58,
+          "spill_alloc_gib": 0.0,
+          "spill_cap_gib": 0.0
+        },
+        "spark2": {
+          "total_gib": 125.29,
+          "avail_gib": 6.96,
+          "used_gib": 118.33,
+          "spill_alloc_gib": 0.0,
+          "spill_cap_gib": 0.0
+        },
+        "spark3": {
+          "total_gib": 125.29,
+          "avail_gib": 6.87,
+          "used_gib": 118.42,
+          "spill_alloc_gib": 0.0,
+          "spill_cap_gib": 0.0
+        },
+        "spark4": {
+          "total_gib": 125.29,
+          "avail_gib": 6.87,
+          "used_gib": 118.41,
+          "spill_alloc_gib": 0.0,
+          "spill_cap_gib": 0.0
+        }
+      }
+    },
+    "concurrency_off_c1": {
+      "streams": 1,
+      "thinking": false,
+      "wall_s": 3.49,
+      "total_ctok": 512,
+      "total_rtok": 0,
+      "per_stream_tok_s_med": 152.5,
+      "per_stream_tok_s_mean": 152.5,
+      "per_stream_tok_s_min": 152.5,
+      "agg_tok_s": 146.6,
+      "rps": 0.286,
+      "ttft_ms": {
+        "p50": 141.8,
+        "p95": 141.8,
+        "p99": 141.8
+      },
+      "ttfat_ms": {
+        "p50": 141.8,
+        "p95": 141.8,
+        "p99": 141.8
+      },
+      "itl_ms": {
+        "p50": 0.01,
+        "p95": 34.24,
+        "p99": 40.81,
+        "mean_per_tok_ms": 6.56
+      },
+      "meets_slo": true,
+      "peak_mem": {
+        "spark1": {
+          "total_gib": 125.29,
+          "avail_gib": 9.76,
+          "used_gib": 115.53,
+          "spill_alloc_gib": 0.0,
+          "spill_cap_gib": 0.0
+        },
+        "spark2": {
+          "total_gib": 125.29,
+          "avail_gib": 6.88,
+          "used_gib": 118.4,
+          "spill_alloc_gib": 0.0,
+          "spill_cap_gib": 0.0
+        },
+        "spark3": {
+          "total_gib": 125.29,
+          "avail_gib": 6.95,
+          "used_gib": 118.34,
+          "spill_alloc_gib": 0.0,
+          "spill_cap_gib": 0.0
+        },
+        "spark4": {
+          "total_gib": 125.29,
+          "avail_gib": 6.95,
+          "used_gib": 118.33,
+          "spill_alloc_gib": 0.0,
+          "spill_cap_gib": 0.0
+        }
+      }
+    },
+    "concurrency_off_c24": {
+      "streams": 24,
+      "thinking": false,
+      "wall_s": 23.63,
+      "total_ctok": 12288,
+      "total_rtok": 0,
+      "per_stream_tok_s_med": 29.5,
+      "per_stream_tok_s_mean": 28.9,
+      "per_stream_tok_s_min": 21.9,
+      "agg_tok_s": 519.9,
+      "rps": 1.015,
+      "ttft_ms": {
+        "p50": 317.4,
+        "p95": 321.6,
+        "p99": 321.6
+      },
+      "ttfat_ms": {
+        "p50": 317.4,
+        "p95": 321.6,
+        "p99": 321.6
+      },
+      "itl_ms": {
+        "p50": 0.02,
+        "p95": 123.16,
+        "p99": 131.58,
+        "mean_per_tok_ms": 33.88
+      },
+      "meets_slo": true,
+      "peak_mem": {
+        "spark1": {
+          "total_gib": 125.29,
+          "avail_gib": 9.74,
+          "used_gib": 115.55,
+          "spill_alloc_gib": 0.0,
+          "spill_cap_gib": 0.0
+        },
+        "spark2": {
+          "total_gib": 125.29,
+          "avail_gib": 6.86,
+          "used_gib": 118.42,
+          "spill_alloc_gib": 0.0,
+          "spill_cap_gib": 0.0
+        },
+        "spark3": {
+          "total_gib": 125.29,
+          "avail_gib": 6.88,
+          "used_gib": 118.41,
+          "spill_alloc_gib": 0.0,
+          "spill_cap_gib": 0.0
+        },
+        "spark4": {
+          "total_gib": 125.29,
+          "avail_gib": 6.89,
+          "used_gib": 118.39,
+          "spill_alloc_gib": 0.0,
+          "spill_cap_gib": 0.0
+        }
+      }
+    },
+    "concurrency_on_c1": {
+      "streams": 1,
+      "thinking": true,
+      "wall_s": 5.04,
+      "total_ctok": 768,
+      "total_rtok": 768,
+      "per_stream_tok_s_med": 157.1,
+      "per_stream_tok_s_mean": 157.1,
+      "per_stream_tok_s_min": 157.1,
+      "agg_tok_s": 152.5,
+      "rps": 0.199,
+      "ttft_ms": {
+        "p50": 150.9,
+        "p95": 150.9,
+        "p99": 150.9
+      },
+      "ttfat_ms": {
+        "p50": 5034.3,
+        "p95": 5034.3,
+        "p99": 5034.3
+      },
+      "itl_ms": {
+        "p50": 0.01,
+        "p95": 35.55,
+        "p99": 39.58,
+        "mean_per_tok_ms": 6.37
+      },
+      "meets_slo": true,
+      "peak_mem": {
+        "spark1": {
+          "total_gib": 125.29,
+          "avail_gib": 9.77,
+          "used_gib": 115.52,
+          "spill_alloc_gib": 0.0,
+          "spill_cap_gib": 0.0
+        },
+        "spark2": {
+          "total_gib": 125.29,
+          "avail_gib": 6.86,
+          "used_gib": 118.42,
+          "spill_alloc_gib": 0.0,
+          "spill_cap_gib": 0.0
+        },
+        "spark3": {
+          "total_gib": 125.29,
+          "avail_gib": 6.9,
+          "used_gib": 118.38,
+          "spill_alloc_gib": 0.0,
+          "spill_cap_gib": 0.0
+        },
+        "spark4": {
+          "total_gib": 125.29,
+          "avail_gib": 6.88,
+          "used_gib": 118.4,
+          "spill_alloc_gib": 0.0,
+          "spill_cap_gib": 0.0
+        }
+      }
+    },
+    "concurrency_on_c20": {
+      "streams": 20,
+      "thinking": true,
+      "wall_s": 36.79,
+      "total_ctok": 15360,
+      "total_rtok": 14663,
+      "per_stream_tok_s_med": 28.3,
+      "per_stream_tok_s_mean": 28.6,
+      "per_stream_tok_s_min": 21.1,
+      "agg_tok_s": 417.5,
+      "rps": 0.544,
+      "ttft_ms": {
+        "p50": 394.9,
+        "p95": 398.5,
+        "p99": 398.6
+      },
+      "ttfat_ms": {
+        "p50": 26499.6,
+        "p95": 36561.4,
+        "p99": 36741.7
+      },
+      "itl_ms": {
+        "p50": 0.02,
+        "p95": 111.87,
+        "p99": 122.32,
+        "mean_per_tok_ms": 35.38
+      },
+      "meets_slo": true,
+      "peak_mem": {
+        "spark1": {
+          "total_gib": 125.29,
+          "avail_gib": 9.68,
+          "used_gib": 115.6,
+          "spill_alloc_gib": 0.0,
+          "spill_cap_gib": 0.0
+        },
+        "spark2": {
+          "total_gib": 125.29,
+          "avail_gib": 6.83,
+          "used_gib": 118.46,
+          "spill_alloc_gib": 0.0,
+          "spill_cap_gib": 0.0
+        },
+        "spark3": {
+          "total_gib": 125.29,
+          "avail_gib": 6.87,
+          "used_gib": 118.41,
+          "spill_alloc_gib": 0.0,
+          "spill_cap_gib": 0.0
+        },
+        "spark4": {
+          "total_gib": 125.29,
+          "avail_gib": 6.86,
+          "used_gib": 118.42,
+          "spill_alloc_gib": 0.0,
+          "spill_cap_gib": 0.0
+        }
+      }
+    }
+  },
+  "fabric": {
+    "counter_window_s": 123.242,
+    "nonzero_counters": [],
+    "rx_out_of_buffer_delta_all_8_netdevs": 0,
+    "packet_seq_err_out_of_sequence_retransmit_delta_all_4_hcas": 0,
+    "evidence": [
+      "roce-pressure-heretic-before.json",
+      "roce-pressure-heretic-after.json",
+      "roce-pressure-heretic-delta.json"
+    ]
+  },
+  "cleanup": {
+    "file": "roce-cleanup-record.json",
+    "host_qos_clean": true,
+    "spark_roce_qos_unit": "absent on all four hosts",
+    "pfc": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "receive_buffer_prefix": "0,523296,0,0,0,0,0,0",
+    "prio_tc": [
+      1,
+      0,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "rx_ring": 1024,
+    "rx_usecs": 8,
+    "rx_frames": 128,
+    "old_pico_assets_removed": {
+      "spark-a_gib_approx": 954,
+      "spark-b_gib_approx": 73,
+      "spark-c_gib_approx": 73,
+      "spark-d_gib_approx": 73
+    },
+    "head_asset_prune": {
+      "host": "spark-a",
+      "before_models_pico_gib_approx": 954,
+      "after_models_pico_gib_approx": 595,
+      "freed_gib_approx": 359,
+      "removed": [
+        "weights/rank1.dsw",
+        "weights/rank2.dsw",
+        "weights/rank3.dsw",
+        "engram-src/engram-l1-r1of4.bin",
+        "engram-src/engram-l1-r2of4.bin",
+        "engram-src/engram-l1-r3of4.bin",
+        "engram-src/engram-l14-r1of4.bin",
+        "engram-src/engram-l14-r2of4.bin",
+        "engram-src/engram-l14-r3of4.bin",
+        "runtime_assets/pico/engram rank1-3 symlinks"
+      ],
+      "retained_on_head": "rank0 weight, rank0 Engram L1/L14, engram_hashmap, CF_MLP, checkpoint-view, full MANIFEST.sha256",
+      "workers_verified": {
+        "spark-b": "rank1.dsw + rank1 Engram",
+        "spark-c": "rank2.dsw + rank2 Engram",
+        "spark-d": "rank3.dsw + rank3 Engram"
+      },
+      "old_official_pico_asset": "absent on all four hosts",
+      "health_after": 200
+    }
+  }
+}

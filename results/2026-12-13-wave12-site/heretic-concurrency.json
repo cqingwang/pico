@@ -1,0 +1,911 @@
+{
+  "concurrency_off": {
+    "mode": "thinking_off",
+    "levels": [
+      {
+        "streams": 1,
+        "thinking": false,
+        "wall_s": 3.49,
+        "total_ctok": 512,
+        "total_rtok": 0,
+        "per_stream_tok_s_med": 152.5,
+        "per_stream_tok_s_mean": 152.5,
+        "per_stream_tok_s_min": 152.5,
+        "agg_tok_s": 146.6,
+        "rps": 0.286,
+        "ttft_ms": {
+          "p50": 141.8,
+          "p95": 141.8,
+          "p99": 141.8
+        },
+        "ttfat_ms": {
+          "p50": 141.8,
+          "p95": 141.8,
+          "p99": 141.8
+        },
+        "itl_ms": {
+          "p50": 0.01,
+          "p95": 34.24,
+          "p99": 40.81,
+          "mean_per_tok_ms": 6.56
+        },
+        "meets_slo": true,
+        "peak_mem": {
+          "spark1": {
+            "total_gib": 125.29,
+            "avail_gib": 9.76,
+            "used_gib": 115.53,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark2": {
+            "total_gib": 125.29,
+            "avail_gib": 6.88,
+            "used_gib": 118.4,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark3": {
+            "total_gib": 125.29,
+            "avail_gib": 6.95,
+            "used_gib": 118.34,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark4": {
+            "total_gib": 125.29,
+            "avail_gib": 6.95,
+            "used_gib": 118.33,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          }
+        }
+      },
+      {
+        "streams": 2,
+        "thinking": false,
+        "wall_s": 5.84,
+        "total_ctok": 1024,
+        "total_rtok": 0,
+        "per_stream_tok_s_med": 92.8,
+        "per_stream_tok_s_mean": 92.8,
+        "per_stream_tok_s_min": 89.4,
+        "agg_tok_s": 175.5,
+        "rps": 0.343,
+        "ttft_ms": {
+          "p50": 171.8,
+          "p95": 219.2,
+          "p99": 223.5
+        },
+        "ttfat_ms": {
+          "p50": 171.8,
+          "p95": 219.2,
+          "p99": 223.5
+        },
+        "itl_ms": {
+          "p50": 0.01,
+          "p95": 42.42,
+          "p99": 48.14,
+          "mean_per_tok_ms": 10.79
+        },
+        "meets_slo": true,
+        "peak_mem": {
+          "spark1": {
+            "total_gib": 125.29,
+            "avail_gib": 9.74,
+            "used_gib": 115.54,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark2": {
+            "total_gib": 125.29,
+            "avail_gib": 6.97,
+            "used_gib": 118.32,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark3": {
+            "total_gib": 125.29,
+            "avail_gib": 6.95,
+            "used_gib": 118.34,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark4": {
+            "total_gib": 125.29,
+            "avail_gib": 6.98,
+            "used_gib": 118.3,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          }
+        }
+      },
+      {
+        "streams": 4,
+        "thinking": false,
+        "wall_s": 10.2,
+        "total_ctok": 2048,
+        "total_rtok": 0,
+        "per_stream_tok_s_med": 69.1,
+        "per_stream_tok_s_mean": 67.7,
+        "per_stream_tok_s_min": 51.7,
+        "agg_tok_s": 200.8,
+        "rps": 0.392,
+        "ttft_ms": {
+          "p50": 296.5,
+          "p95": 313.0,
+          "p99": 313.2
+        },
+        "ttfat_ms": {
+          "p50": 296.5,
+          "p95": 313.0,
+          "p99": 313.2
+        },
+        "itl_ms": {
+          "p50": 0.02,
+          "p95": 57.95,
+          "p99": 65.77,
+          "mean_per_tok_ms": 14.55
+        },
+        "meets_slo": true,
+        "peak_mem": {
+          "spark1": {
+            "total_gib": 125.29,
+            "avail_gib": 9.78,
+            "used_gib": 115.5,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark2": {
+            "total_gib": 125.29,
+            "avail_gib": 6.93,
+            "used_gib": 118.36,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark3": {
+            "total_gib": 125.29,
+            "avail_gib": 6.88,
+            "used_gib": 118.4,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark4": {
+            "total_gib": 125.29,
+            "avail_gib": 6.88,
+            "used_gib": 118.41,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          }
+        }
+      },
+      {
+        "streams": 8,
+        "thinking": false,
+        "wall_s": 15.76,
+        "total_ctok": 4096,
+        "total_rtok": 0,
+        "per_stream_tok_s_med": 41.0,
+        "per_stream_tok_s_mean": 42.1,
+        "per_stream_tok_s_min": 33.2,
+        "agg_tok_s": 260.0,
+        "rps": 0.508,
+        "ttft_ms": {
+          "p50": 358.8,
+          "p95": 361.1,
+          "p99": 361.4
+        },
+        "ttfat_ms": {
+          "p50": 358.8,
+          "p95": 361.1,
+          "p99": 361.4
+        },
+        "itl_ms": {
+          "p50": 0.02,
+          "p95": 81.71,
+          "p99": 87.0,
+          "mean_per_tok_ms": 24.64
+        },
+        "meets_slo": true,
+        "peak_mem": {
+          "spark1": {
+            "total_gib": 125.29,
+            "avail_gib": 9.79,
+            "used_gib": 115.5,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark2": {
+            "total_gib": 125.29,
+            "avail_gib": 6.85,
+            "used_gib": 118.44,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark3": {
+            "total_gib": 125.29,
+            "avail_gib": 6.83,
+            "used_gib": 118.45,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark4": {
+            "total_gib": 125.29,
+            "avail_gib": 6.78,
+            "used_gib": 118.5,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          }
+        }
+      },
+      {
+        "streams": 12,
+        "thinking": false,
+        "wall_s": 17.69,
+        "total_ctok": 6144,
+        "total_rtok": 0,
+        "per_stream_tok_s_med": 37.5,
+        "per_stream_tok_s_mean": 37.6,
+        "per_stream_tok_s_min": 29.3,
+        "agg_tok_s": 347.3,
+        "rps": 0.678,
+        "ttft_ms": {
+          "p50": 258.2,
+          "p95": 260.3,
+          "p99": 260.3
+        },
+        "ttfat_ms": {
+          "p50": 258.2,
+          "p95": 260.3,
+          "p99": 260.3
+        },
+        "itl_ms": {
+          "p50": 0.02,
+          "p95": 94.76,
+          "p99": 103.93,
+          "mean_per_tok_ms": 26.99
+        },
+        "meets_slo": true,
+        "peak_mem": {
+          "spark1": {
+            "total_gib": 125.29,
+            "avail_gib": 9.74,
+            "used_gib": 115.55,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark2": {
+            "total_gib": 125.29,
+            "avail_gib": 6.86,
+            "used_gib": 118.42,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark3": {
+            "total_gib": 125.29,
+            "avail_gib": 6.85,
+            "used_gib": 118.44,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark4": {
+            "total_gib": 125.29,
+            "avail_gib": 6.78,
+            "used_gib": 118.51,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          }
+        }
+      },
+      {
+        "streams": 16,
+        "thinking": false,
+        "wall_s": 19.97,
+        "total_ctok": 8192,
+        "total_rtok": 0,
+        "per_stream_tok_s_med": 34.8,
+        "per_stream_tok_s_mean": 33.2,
+        "per_stream_tok_s_min": 25.9,
+        "agg_tok_s": 410.2,
+        "rps": 0.801,
+        "ttft_ms": {
+          "p50": 271.3,
+          "p95": 273.5,
+          "p99": 274.2
+        },
+        "ttfat_ms": {
+          "p50": 271.3,
+          "p95": 273.5,
+          "p99": 274.2
+        },
+        "itl_ms": {
+          "p50": 0.02,
+          "p95": 105.36,
+          "p99": 112.84,
+          "mean_per_tok_ms": 28.73
+        },
+        "meets_slo": true,
+        "peak_mem": {
+          "spark1": {
+            "total_gib": 125.29,
+            "avail_gib": 9.77,
+            "used_gib": 115.51,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark2": {
+            "total_gib": 125.29,
+            "avail_gib": 6.84,
+            "used_gib": 118.45,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark3": {
+            "total_gib": 125.29,
+            "avail_gib": 6.86,
+            "used_gib": 118.42,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark4": {
+            "total_gib": 125.29,
+            "avail_gib": 6.79,
+            "used_gib": 118.5,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          }
+        }
+      },
+      {
+        "streams": 20,
+        "thinking": false,
+        "wall_s": 21.74,
+        "total_ctok": 10240,
+        "total_rtok": 0,
+        "per_stream_tok_s_med": 29.8,
+        "per_stream_tok_s_mean": 30.3,
+        "per_stream_tok_s_min": 23.9,
+        "agg_tok_s": 471.1,
+        "rps": 0.92,
+        "ttft_ms": {
+          "p50": 313.9,
+          "p95": 319.1,
+          "p99": 319.1
+        },
+        "ttfat_ms": {
+          "p50": 313.9,
+          "p95": 319.1,
+          "p99": 319.1
+        },
+        "itl_ms": {
+          "p50": 0.02,
+          "p95": 112.88,
+          "p99": 123.02,
+          "mean_per_tok_ms": 33.78
+        },
+        "meets_slo": true,
+        "peak_mem": {
+          "spark1": {
+            "total_gib": 125.29,
+            "avail_gib": 9.73,
+            "used_gib": 115.55,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark2": {
+            "total_gib": 125.29,
+            "avail_gib": 6.87,
+            "used_gib": 118.42,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark3": {
+            "total_gib": 125.29,
+            "avail_gib": 6.89,
+            "used_gib": 118.4,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark4": {
+            "total_gib": 125.29,
+            "avail_gib": 6.85,
+            "used_gib": 118.44,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          }
+        }
+      },
+      {
+        "streams": 24,
+        "thinking": false,
+        "wall_s": 23.63,
+        "total_ctok": 12288,
+        "total_rtok": 0,
+        "per_stream_tok_s_med": 29.5,
+        "per_stream_tok_s_mean": 28.9,
+        "per_stream_tok_s_min": 21.9,
+        "agg_tok_s": 519.9,
+        "rps": 1.015,
+        "ttft_ms": {
+          "p50": 317.4,
+          "p95": 321.6,
+          "p99": 321.6
+        },
+        "ttfat_ms": {
+          "p50": 317.4,
+          "p95": 321.6,
+          "p99": 321.6
+        },
+        "itl_ms": {
+          "p50": 0.02,
+          "p95": 123.16,
+          "p99": 131.58,
+          "mean_per_tok_ms": 33.88
+        },
+        "meets_slo": true,
+        "peak_mem": {
+          "spark1": {
+            "total_gib": 125.29,
+            "avail_gib": 9.74,
+            "used_gib": 115.55,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark2": {
+            "total_gib": 125.29,
+            "avail_gib": 6.86,
+            "used_gib": 118.42,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark3": {
+            "total_gib": 125.29,
+            "avail_gib": 6.88,
+            "used_gib": 118.41,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark4": {
+            "total_gib": 125.29,
+            "avail_gib": 6.89,
+            "used_gib": 118.39,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          }
+        }
+      }
+    ],
+    "goodput_slo": {
+      "max_streams": 24,
+      "rps": 1.015,
+      "agg_tok_s": 519.9,
+      "per_stream_tok_s": 29.5,
+      "ttft_p95_s": 0.322
+    }
+  },
+  "concurrency_on": {
+    "mode": "thinking_on",
+    "levels": [
+      {
+        "streams": 1,
+        "thinking": true,
+        "wall_s": 5.04,
+        "total_ctok": 768,
+        "total_rtok": 768,
+        "per_stream_tok_s_med": 157.1,
+        "per_stream_tok_s_mean": 157.1,
+        "per_stream_tok_s_min": 157.1,
+        "agg_tok_s": 152.5,
+        "rps": 0.199,
+        "ttft_ms": {
+          "p50": 150.9,
+          "p95": 150.9,
+          "p99": 150.9
+        },
+        "ttfat_ms": {
+          "p50": 5034.3,
+          "p95": 5034.3,
+          "p99": 5034.3
+        },
+        "itl_ms": {
+          "p50": 0.01,
+          "p95": 35.55,
+          "p99": 39.58,
+          "mean_per_tok_ms": 6.37
+        },
+        "meets_slo": true,
+        "peak_mem": {
+          "spark1": {
+            "total_gib": 125.29,
+            "avail_gib": 9.77,
+            "used_gib": 115.52,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark2": {
+            "total_gib": 125.29,
+            "avail_gib": 6.86,
+            "used_gib": 118.42,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark3": {
+            "total_gib": 125.29,
+            "avail_gib": 6.9,
+            "used_gib": 118.38,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark4": {
+            "total_gib": 125.29,
+            "avail_gib": 6.88,
+            "used_gib": 118.4,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          }
+        }
+      },
+      {
+        "streams": 2,
+        "thinking": true,
+        "wall_s": 8.93,
+        "total_ctok": 1536,
+        "total_rtok": 1536,
+        "per_stream_tok_s_med": 96.0,
+        "per_stream_tok_s_mean": 96.0,
+        "per_stream_tok_s_min": 88.8,
+        "agg_tok_s": 172.0,
+        "rps": 0.224,
+        "ttft_ms": {
+          "p50": 223.2,
+          "p95": 287.0,
+          "p99": 292.7
+        },
+        "ttfat_ms": {
+          "p50": 8257.7,
+          "p95": 8862.7,
+          "p99": 8916.5
+        },
+        "itl_ms": {
+          "p50": 0.01,
+          "p95": 47.94,
+          "p99": 52.38,
+          "mean_per_tok_ms": 10.48
+        },
+        "meets_slo": true,
+        "peak_mem": {
+          "spark1": {
+            "total_gib": 125.29,
+            "avail_gib": 9.72,
+            "used_gib": 115.57,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark2": {
+            "total_gib": 125.29,
+            "avail_gib": 6.84,
+            "used_gib": 118.45,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark3": {
+            "total_gib": 125.29,
+            "avail_gib": 6.89,
+            "used_gib": 118.39,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark4": {
+            "total_gib": 125.29,
+            "avail_gib": 6.86,
+            "used_gib": 118.42,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          }
+        }
+      },
+      {
+        "streams": 4,
+        "thinking": true,
+        "wall_s": 18.03,
+        "total_ctok": 3072,
+        "total_rtok": 3072,
+        "per_stream_tok_s_med": 53.7,
+        "per_stream_tok_s_mean": 55.2,
+        "per_stream_tok_s_min": 43.7,
+        "agg_tok_s": 170.4,
+        "rps": 0.222,
+        "ttft_ms": {
+          "p50": 459.2,
+          "p95": 460.9,
+          "p99": 461.1
+        },
+        "ttfat_ms": {
+          "p50": 14747.5,
+          "p95": 17622.1,
+          "p99": 17948.3
+        },
+        "itl_ms": {
+          "p50": 0.02,
+          "p95": 67.93,
+          "p99": 75.55,
+          "mean_per_tok_ms": 18.65
+        },
+        "meets_slo": true,
+        "peak_mem": {
+          "spark1": {
+            "total_gib": 125.29,
+            "avail_gib": 9.64,
+            "used_gib": 115.65,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark2": {
+            "total_gib": 125.29,
+            "avail_gib": 6.88,
+            "used_gib": 118.41,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark3": {
+            "total_gib": 125.29,
+            "avail_gib": 6.89,
+            "used_gib": 118.4,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark4": {
+            "total_gib": 125.29,
+            "avail_gib": 6.9,
+            "used_gib": 118.39,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          }
+        }
+      },
+      {
+        "streams": 8,
+        "thinking": true,
+        "wall_s": 24.1,
+        "total_ctok": 6144,
+        "total_rtok": 6136,
+        "per_stream_tok_s_med": 45.2,
+        "per_stream_tok_s_mean": 41.5,
+        "per_stream_tok_s_min": 32.2,
+        "agg_tok_s": 255.0,
+        "rps": 0.332,
+        "ttft_ms": {
+          "p50": 247.6,
+          "p95": 249.7,
+          "p99": 250.0
+        },
+        "ttfat_ms": {
+          "p50": 17221.4,
+          "p95": 24071.7,
+          "p99": 24089.2
+        },
+        "itl_ms": {
+          "p50": 0.02,
+          "p95": 82.07,
+          "p99": 91.26,
+          "mean_per_tok_ms": 22.13
+        },
+        "meets_slo": true,
+        "peak_mem": {
+          "spark1": {
+            "total_gib": 125.29,
+            "avail_gib": 9.6,
+            "used_gib": 115.68,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark2": {
+            "total_gib": 125.29,
+            "avail_gib": 6.82,
+            "used_gib": 118.46,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark3": {
+            "total_gib": 125.29,
+            "avail_gib": 6.81,
+            "used_gib": 118.47,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark4": {
+            "total_gib": 125.29,
+            "avail_gib": 6.86,
+            "used_gib": 118.43,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          }
+        }
+      },
+      {
+        "streams": 12,
+        "thinking": true,
+        "wall_s": 29.77,
+        "total_ctok": 9216,
+        "total_rtok": 8748,
+        "per_stream_tok_s_med": 36.7,
+        "per_stream_tok_s_mean": 34.4,
+        "per_stream_tok_s_min": 26.0,
+        "agg_tok_s": 309.5,
+        "rps": 0.403,
+        "ttft_ms": {
+          "p50": 288.8,
+          "p95": 291.8,
+          "p99": 292.0
+        },
+        "ttfat_ms": {
+          "p50": 21201.4,
+          "p95": 29693.1,
+          "p99": 29753.6
+        },
+        "itl_ms": {
+          "p50": 0.02,
+          "p95": 94.49,
+          "p99": 102.16,
+          "mean_per_tok_ms": 27.27
+        },
+        "meets_slo": true,
+        "peak_mem": {
+          "spark1": {
+            "total_gib": 125.29,
+            "avail_gib": 9.62,
+            "used_gib": 115.67,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark2": {
+            "total_gib": 125.29,
+            "avail_gib": 6.8,
+            "used_gib": 118.49,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark3": {
+            "total_gib": 125.29,
+            "avail_gib": 6.85,
+            "used_gib": 118.43,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark4": {
+            "total_gib": 125.29,
+            "avail_gib": 6.82,
+            "used_gib": 118.47,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          }
+        }
+      },
+      {
+        "streams": 16,
+        "thinking": true,
+        "wall_s": 34.26,
+        "total_ctok": 12288,
+        "total_rtok": 12288,
+        "per_stream_tok_s_med": 30.2,
+        "per_stream_tok_s_mean": 29.9,
+        "per_stream_tok_s_min": 22.6,
+        "agg_tok_s": 358.6,
+        "rps": 0.467,
+        "ttft_ms": {
+          "p50": 378.8,
+          "p95": 381.6,
+          "p99": 381.9
+        },
+        "ttfat_ms": {
+          "p50": 25815.3,
+          "p95": 33846.4,
+          "p99": 34174.7
+        },
+        "itl_ms": {
+          "p50": 0.02,
+          "p95": 104.65,
+          "p99": 111.87,
+          "mean_per_tok_ms": 33.17
+        },
+        "meets_slo": true,
+        "peak_mem": {
+          "spark1": {
+            "total_gib": 125.29,
+            "avail_gib": 9.69,
+            "used_gib": 115.6,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark2": {
+            "total_gib": 125.29,
+            "avail_gib": 6.86,
+            "used_gib": 118.42,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark3": {
+            "total_gib": 125.29,
+            "avail_gib": 6.84,
+            "used_gib": 118.45,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark4": {
+            "total_gib": 125.29,
+            "avail_gib": 6.81,
+            "used_gib": 118.48,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          }
+        }
+      },
+      {
+        "streams": 20,
+        "thinking": true,
+        "wall_s": 36.79,
+        "total_ctok": 15360,
+        "total_rtok": 14663,
+        "per_stream_tok_s_med": 28.3,
+        "per_stream_tok_s_mean": 28.6,
+        "per_stream_tok_s_min": 21.1,
+        "agg_tok_s": 417.5,
+        "rps": 0.544,
+        "ttft_ms": {
+          "p50": 394.9,
+          "p95": 398.5,
+          "p99": 398.6
+        },
+        "ttfat_ms": {
+          "p50": 26499.6,
+          "p95": 36561.4,
+          "p99": 36741.7
+        },
+        "itl_ms": {
+          "p50": 0.02,
+          "p95": 111.87,
+          "p99": 122.32,
+          "mean_per_tok_ms": 35.38
+        },
+        "meets_slo": true,
+        "peak_mem": {
+          "spark1": {
+            "total_gib": 125.29,
+            "avail_gib": 9.68,
+            "used_gib": 115.6,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark2": {
+            "total_gib": 125.29,
+            "avail_gib": 6.83,
+            "used_gib": 118.46,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark3": {
+            "total_gib": 125.29,
+            "avail_gib": 6.87,
+            "used_gib": 118.41,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          },
+          "spark4": {
+            "total_gib": 125.29,
+            "avail_gib": 6.86,
+            "used_gib": 118.42,
+            "spill_alloc_gib": 0.0,
+            "spill_cap_gib": 0.0
+          }
+        }
+      }
+    ],
+    "goodput_slo": {
+      "max_streams": 20,
+      "rps": 0.544,
+      "agg_tok_s": 417.5,
+      "per_stream_tok_s": 28.3,
+      "ttft_p95_s": 0.399
+    }
+  }
+}

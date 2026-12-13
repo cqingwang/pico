@@ -1,0 +1,64 @@
+{
+  "date": "2026-12-13",
+  "scope": "Pico head asset prune to remove duplicate rank1-3 copies after worker distribution",
+  "host": "spark-a",
+  "old_official_pico_asset": {
+    "path": "/opt/models/pico/DeepSeek-V4.1-Flash-1017",
+    "state": "absent on spark-a/b/c/d; old official ngram/Engram no longer referenced"
+  },
+  "before": {
+    "models_pico_gib": 954,
+    "filesystem_used_tib": 1.6,
+    "filesystem_avail_tib": 2.0
+  },
+  "after": {
+    "models_pico_gib": 595,
+    "filesystem_used_tib": 1.3,
+    "filesystem_avail_tib": 2.3
+  },
+  "freed_gib_approx": 359,
+  "removed_on_head": [
+    "weights/rank1.dsw",
+    "weights/rank2.dsw",
+    "weights/rank3.dsw",
+    "engram-src/engram-l1-r1of4.bin",
+    "engram-src/engram-l1-r2of4.bin",
+    "engram-src/engram-l1-r3of4.bin",
+    "engram-src/engram-l14-r1of4.bin",
+    "engram-src/engram-l14-r2of4.bin",
+    "engram-src/engram-l14-r3of4.bin",
+    "runtime_assets/pico/engram rank1-3 symlinks"
+  ],
+  "retained_on_head": [
+    "weights/rank0.dsw",
+    "engram-src rank0 L1/L14",
+    "engram_hashmap.bin",
+    "cfmlp_wave12.bin",
+    "cfmlp_cml.bin",
+    "checkpoint-view",
+    "MANIFEST.sha256"
+  ],
+  "worker_assets": {
+    "spark-b": {
+      "rank": 1,
+      "weight": "/opt/models/pico/DeepSeek-V4.1-Flash-1017-heretic/weights/rank1.dsw",
+      "engram_gib": 48
+    },
+    "spark-c": {
+      "rank": 2,
+      "weight": "/opt/models/pico/DeepSeek-V4.1-Flash-1017-heretic/weights/rank2.dsw",
+      "engram_gib": 48
+    },
+    "spark-d": {
+      "rank": 3,
+      "weight": "/opt/models/pico/DeepSeek-V4.1-Flash-1017-heretic/weights/rank3.dsw",
+      "engram_gib": 48
+    }
+  },
+  "post_prune_checks": {
+    "health": 200,
+    "manifest_sha256": "0fbfd531d195c419d95b3db29ad7ab6af76f53a436b3cc9fa11da21374bfcd9a",
+    "head_rank0_assets": "present",
+    "worker_rank_assets": "present"
+  }
+}

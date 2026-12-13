@@ -11,7 +11,7 @@ elif [ -f "$ROOT/.env" ]; then
 fi
 
 URL="${DSGB10_URL:-http://127.0.0.1:${LISTEN_PORT:-8888}/v1/chat/completions}"
-MODEL="${MODEL_NAME:-DeepSeek-V4.1-Flash-1017}"
+MODEL="${MODEL_NAME:-DeepSeek-V4.1-Flash-1017-heretic}"
 KEY="$(cat "${API_KEY_FILE:-$HOME/api-key}")"
 
 python3 - "$URL" "$MODEL" "$KEY" <<'PY'

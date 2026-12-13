@@ -1,0 +1,51 @@
+{
+  "date": "2026-12-13",
+  "issue": "ConnectX-7 hardware-hairpin internal RQ SRAM overflow",
+  "official_references": [
+    {
+      "url": "https://github.com/NVIDIA/hyperflare-inference/pull/712",
+      "state": "merged",
+      "merge_commit": "73005fde1735837e20113eb483e6e21eb3dd6e4a",
+      "finding": "512 KiB mlx5e hairpin RQ SRAM overflows on multi-MB pipelined and varlen writes before pause frames react"
+    },
+    {
+      "url": "https://github.com/local-inference-lab/flashinfer/pull/220",
+      "state": "merged",
+      "merge_commit": "478f436053827ab504158902ed7538dfec7899a1",
+      "finding": "64 KiB signaled segments, at most 2 in flight per (HCA, peer), for multi-hop hairpin writes"
+    }
+  ],
+  "implementation": {
+    "file": "spark/pico/ds41f-4xgx10-switchless/engine/comm/ring.cpp",
+    "function": "post_opp_paced",
+    "segment_bytes": 65536,
+    "max_outstanding_segments_per_hca_peer": 2,
+    "max_inflight_bytes_per_hca_peer": 131072,
+    "scope": "opposite-rank hardware-hairpin writes only; one-hop direct writes remain unpaced",
+    "build_id": "pico-wave12",
+    "dsgb10_rank_sha256": "798e85784d0d0d93b02e3d5caabaa89a0f0194163c2ed5f133b0e8fd155570a0",
+    "build_manifest_sha256": "71aeb6c0531d267b8177be42a74700b5e88e015fe6a40dbf7ca408a9d78f12ae"
+  },
+  "validation": {
+    "request": "single 940,818-token cold prefill, max_tokens=16, temperature=0, thinking off",
+    "wall_s": 63.846,
+    "ttft_s": 63.753,
+    "rx_out_of_buffer_delta_all_8_fabric_netdevs": 0,
+    "packet_seq_err_delta_all_4_hcas": 0,
+    "out_of_sequence_delta_all_4_hcas": 0,
+    "roce_adp_retrans_delta_all_4_hcas": 0,
+    "sparkdash_health_after": {
+      "spark-b": [],
+      "spark-c": [],
+      "spark-d": []
+    },
+    "smoke": "PASS",
+    "evidence": [
+      "roce-pressure-before-paced.json",
+      "roce-pressure-after-paced.json",
+      "roce-pressure-delta-paced.json",
+      "roce-paced-load.log",
+      "smoke-pacing.log"
+    ]
+  }
+}

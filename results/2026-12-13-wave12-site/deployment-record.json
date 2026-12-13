@@ -1,4 +1,6 @@
 {
+  "status": "historical official 1017 deployment; superseded by heretic-deployment-record.json",
+  "superseded_by": "heretic-deployment-record.json",
   "date": "2026-12-13",
   "target": "pico",
   "source": {
