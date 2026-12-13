@@ -62,6 +62,8 @@ ENGINE_BIN="${DSGB10_BIN:-$SRC/engine/build/server/dsgb10_rank}"
 FRONT_BIN="${DSGB10_FRONT_BIN:-$SRC/frontend/target/release/dsfront}"
 test -x "$ENGINE_BIN" || { echo "ERROR: Missing dsgb10_rank at $ENGINE_BIN (run ./build.sh)"; exit 1; }
 test -x "$FRONT_BIN" || { echo "ERROR: Missing dsfront at $FRONT_BIN (run ./build.sh)"; exit 1; }
+export DSGB10_BIN="$ENGINE_BIN"
+export DSGB10_FRONT_BIN="$FRONT_BIN"
 test -f "$PICO_WEIGHTS_DIR/rank0.dsw" || { echo "ERROR: Missing rank0.dsw in $PICO_WEIGHTS_DIR"; exit 1; }
 test -f "$PICO_ENGRAM_DIR/engram_hashmap.bin" || { echo "ERROR: Missing engram_hashmap.bin in $PICO_ENGRAM_DIR"; exit 1; }
 test -f "$TOKENIZER" || { echo "ERROR: Missing tokenizer at $TOKENIZER"; exit 1; }

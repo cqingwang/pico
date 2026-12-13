@@ -3,7 +3,12 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-[ -f "$ROOT/.env" ] && source "$ROOT/.env"
+if [ -n "${ENV_FILE:-}" ] && [ -f "$ENV_FILE" ]; then
+  # shellcheck disable=SC1090
+  source "$ENV_FILE"
+elif [ -f "$ROOT/.env" ]; then
+  source "$ROOT/.env"
+fi
 
 URL="${DSGB10_URL:-http://127.0.0.1:${LISTEN_PORT:-8888}/v1/chat/completions}"
 MODEL="${MODEL_NAME:-DeepSeek-V4.1-Flash-1017}"

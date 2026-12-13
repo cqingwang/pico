@@ -1,7 +1,7 @@
 # spark/pico 部署与验收计划（Wave 12）
 
 > 日期：2026-12-13
-> 状态：本站适配完成，远端构建/部署/性能验收执行中
+> 状态：已部署；API/smoke/性能通过，fabric 硬件重传计数仍为 HOLD
 > 源码：`spark/pico` 分支 `main`；本地适配基线 `73ea106`，合入官方
 > `offical/main` 的 Wave 12（`fa535b1`）
 > 部署形态：父级 `spark/deploy.sh` + Pico 自带 `build-pico.sh` /
@@ -29,6 +29,8 @@
 | runtime | `/opt/runtime_assets/pico` |
 | 启动门禁 | 四机 `MemAvailable >= 100 GiB`；Pico session store `>= 8 GiB` |
 | 切换互斥 | `8888` 同时只允许一个目标；入口不自动停止其他 target |
+| 本轮结果 | c1 OFF `138.0 tok/s`；c24 `521.3 tok/s`；960K cold `14,629.1 tok/s`；1M cached TTFT `0.338s` |
+| fabric 边界 | 请求与 smoke 通过，但 benchmark 期间 `packet_seq_err/out_of_sequence/retrans` 有增量，不宣称 zero-new-drop |
 
 ## 1. 边界与原则
 
@@ -130,6 +132,14 @@ engines:
 | `spark/pico/start-pico.sh` | 受管 env、asset/binary SHA、四机内存、worker 资产、端口与 session store 门禁；调用父级 render fleet |
 | `spark/pico/prepare-pico-assets.sh` | 只读官方 checkpoint，生成私有 view/rank shards/Engram；安装 `cfmlp_wave12.bin` |
 | `spark/pico/distribute-pico-assets.sh` | 按 `common.ring` 分发 rank-scoped 权重/Engram/CF_MLP |
+
+远端部署补充修复：
+
+- 当前 Wave 12 fleet schema 只接受全局 `NEXT_DEV0/1`、`PREV_DEV0/1`，
+  不接受历史 rank-scoped `RANKx_*_DEVx`；
+- `start.sh` 必须导出 `DSGB10_BIN/DSGB10_FRONT_BIN`，否则 supervisor
+  会回退到 rsync 已清理的源码 build 路径；
+- `status.sh`/`smoke.sh`/`stop.sh` 与 `start*.sh` 一样支持 `ENV_FILE`。
 
 ## 4. 模型与资产
 
@@ -295,10 +305,81 @@ Pico 的 `stop-pico.sh` 只停止 `dsfront`、`dsgb10_rank`、supervisor 和
 `dsgx10-vision` 精确进程/容器；不得停止或重建 `sparkring-*` 主机服务。
 `/opt/runtime_assets/pico` 与 `/opt/models/pico` 保留到回滚验收完成后再按精确路径清理。
 
-## 8. 当前证据边界
+## 8. 本轮部署与性能结果（2026-12-13）
 
-- 本地合并与父级合同已通过定向测试；不代表远端性能已达标。
-- 远端构建、资产生成和实际 benchmark 完成后，必须在本文件回填命令、
-  SHA、PID、请求样例与数字。
-- 任何“零丢包/长 prefill/tool calling 通过”的结论，只以本轮现场日志和
-  `sparkring fabric verify` 为准，不沿用历史 Pico Wave 11 数字。
+### 8.1 Identity
+
+| 项 | 结果 |
+| --- | --- |
+| 源码 | merge commit `c650394`，官方 Wave 12 `fa535b1` |
+| build | `pico-wave12` |
+| `dsgb10_rank` | `85c601ee8282674ac1b764eeb445fcf38565cadb988cbc23cb3b45509c77eb34` |
+| `dsfront` | `28f1a1c04bc0be621422011c0a6df3a2c51e5a5f359e22db19b569aaad8d1fd2` |
+| build manifest | `7afcf6c9e4192537db66d9881c6debf2b55213f91a120e666f73517db11c3448` |
+| asset manifest | `1315779b0821cecbcfaab0a63d23054f432f835c31da91ab81b8ff8e42dd6444` |
+| rank shard | `77,719,715,840` bytes/rank；4/4 分发并 SHA 验证 |
+
+### 8.2 Runtime
+
+| 项 | 结果 |
+| --- | --- |
+| state | serving since `2026-12-13 07:32:04`，0 restarts |
+| supervisor / front / rank0 | `306568` / `306595` / `310722` |
+| `/health` | 200 |
+| `/v1/models` 无 key / key | 401 / 200 |
+| `/metrics` 无 key / key | 401 / 200 |
+| model | `deepseek-v4.1-flash`，`max_model_len=1048576` |
+| smoke | thinking OFF / ON / tool calling 全 PASS |
+| ring 日志 | `direct to the opposite rank (ring hairpin, no relays)` |
+| session store | `12.00 GiB/rank`；benchmark 全程 spill `0.0 GiB` |
+| 内存峰值 | A `115.55 GiB`，B `118.37 GiB` |
+
+### 8.3 性能
+
+**Thinking OFF**
+
+| streams | per-stream tok/s | aggregate tok/s | TTFT p95 | SLO |
+| ---: | ---: | ---: | ---: | --- |
+| 1 | 138.0 | 133.4 | 132.8 ms | PASS |
+| 8 | 44.3 | 263.0 | 374.1 ms | PASS |
+| 20 | 32.8 | 477.0 | 307.3 ms | PASS |
+| 24 | 28.4 | 521.3 | 340.1 ms | PASS |
+
+**Thinking ON**
+
+| streams | per-stream tok/s | aggregate tok/s | TTFT p95 | SLO |
+| ---: | ---: | ---: | ---: | --- |
+| 1 | 135.0 | 132.4 | 116.9 ms | PASS |
+| 8 | 40.2 | 245.0 | 269.2 ms | PASS |
+| 20 | 26.9 | 418.9 | 409.2 ms | PASS |
+
+**Prefill / context**
+
+| prompt | cold tok/s | cold TTFT | decode tok/s | cache hit | cached TTFT |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 15,707 | 14,329.6 | 1.096 s | 105.1 | 97.8% | 0.159 s |
+| 31,387 | 15,251.4 | 2.058 s | 100.6 | 97.88% | 0.177 s |
+| 62,747 | 16,125.1 | 3.891 s | 104.9 | 99.55% | 0.152 s |
+| 125,467 | 15,966.2 | 7.858 s | 101.1 | 99.57% | 0.191 s |
+| 250,907 | 15,941.9 | 15.739 s | 101.4 | 99.58% | 0.235 s |
+| 501,787 | 15,600.8 | 32.164 s | 97.3 | 99.79% | 0.276 s |
+| 960,427 | 14,629.1 | 65.652 s | 93.0 | 99.9% | 0.338 s |
+
+原始结果：
+
+- `spark/pico/results/2026-12-13-wave12-site/wave12-site-bench.json`
+- `spark/pico/results/2026-12-13-wave12-site/deployment-record.json`
+- `spark/pico/results/2026-12-13-wave12-site/{build,start*,smoke,status,full-bench}.log`
+
+### 8.4 HOLD：fabric 重传/乱序计数
+
+`sparkring fabric verify` 与 contract 均为通过，smoke/benchmark 请求也全部
+完成；但 benchmark 期间 head 的 ConnectX 硬件计数出现增量：
+
+- `packet_seq_err`：domain0 f0 约 `+847`，domain1 f1 约 `+1376`；
+- `out_of_sequence`：约 `+775` / `+967`；
+- `roce_adp_retrans`：约 `+69` / `+72`。
+
+因此本轮性能可接受，但 **不能宣称 zero-new-drop**。这属于共享
+SparkRing/fabric 调优问题，不在 target launcher 内修改；后续需要单独
+做 fabric counter 对照和调优窗口，不得让 Pico 自带第二套 ring/relay。

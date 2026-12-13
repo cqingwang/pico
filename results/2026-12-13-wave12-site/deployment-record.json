@@ -1,0 +1,107 @@
+{
+  "date": "2026-12-13",
+  "target": "pico",
+  "source": {
+    "submodule_head": "c650394170f3256d40dd57b60a9c5197cecf4bf3",
+    "upstream": "fa535b1ea01298999d9050476c53555af44493bf",
+    "branch": "main"
+  },
+  "contract": {
+    "kind": "native",
+    "nnodes": 4,
+    "tensor_parallel_size": 4,
+    "runtime_ranks": "spark-a=0 spark-b=1 spark-c=2 spark-d=3",
+    "api": "http://0.0.0.0:8888/v1/models",
+    "listen": "127.0.0.1,192.168.2.180:8888",
+    "api_key": "deepseek",
+    "model": "deepseek-v4.1-flash",
+    "max_context": 1048576,
+    "slots": 126,
+    "session_store_gib": 12,
+    "spill_gib": 0
+  },
+  "build": {
+    "build_id": "pico-wave12",
+    "dsgb10_rank_sha256": "85c601ee8282674ac1b764eeb445fcf38565cadb988cbc23cb3b45509c77eb34",
+    "dsfront_sha256": "28f1a1c04bc0be621422011c0a6df3a2c51e5a5f359e22db19b569aaad8d1fd2",
+    "build_manifest_sha256": "7afcf6c9e4192537db66d9881c6debf2b55213f91a120e666f73517db11c3448"
+  },
+  "assets": {
+    "variant": "official",
+    "asset_root": "/opt/models/pico/DeepSeek-V4.1-Flash-1017",
+    "manifest_sha256": "1315779b0821cecbcfaab0a63d23054f432f835c31da91ab81b8ff8e42dd6444",
+    "rank_shard_bytes": 77719715840,
+    "rank_shards_verified": 4,
+    "worker_distribution": "rank1..3 verified"
+  },
+  "runtime": {
+    "supervisor_pid": 306568,
+    "dsfront_pid": 306595,
+    "rank0_pid": 310722,
+    "health": 200,
+    "models_without_key": 401,
+    "models_with_key": 200,
+    "metrics_without_key": 401,
+    "metrics_with_key": 200,
+    "smoke": "thinking off/on and tool calling PASS",
+    "ring": "direct to the opposite rank (ring hairpin, no relays)",
+    "status_restarts": 0
+  },
+  "performance": {
+    "benchmark_file": "wave12-site-bench.json",
+    "concurrency_off": {
+      "c1_decode_tok_s": 138.0,
+      "c1_ttft_p95_ms": 132.8,
+      "c24_aggregate_tok_s": 521.3,
+      "c24_per_stream_tok_s": 28.4,
+      "c24_ttft_p95_ms": 340.1,
+      "goodput_slo_streams": 24
+    },
+    "concurrency_on": {
+      "c1_decode_tok_s": 135.0,
+      "c1_ttft_p95_ms": 116.9,
+      "c20_aggregate_tok_s": 418.9,
+      "c20_per_stream_tok_s": 26.9,
+      "c20_ttft_p95_ms": 409.2,
+      "goodput_slo_streams": 20
+    },
+    "prefill": {
+      "32k_cold_tok_s": 15251.4,
+      "32k_cold_ttft_s": 2.058,
+      "128k_cold_tok_s": 15966.2,
+      "128k_cold_ttft_s": 7.858,
+      "512k_cold_tok_s": 15600.8,
+      "512k_cold_ttft_s": 32.164,
+      "1m_prompt_tokens": 960427,
+      "1m_cold_tok_s": 14629.1,
+      "1m_cold_ttft_s": 65.652,
+      "1m_decode_tok_s": 93.0,
+      "1m_cached_hit_pct": 99.9,
+      "1m_cached_ttft_s": 0.338
+    },
+    "peak_memory": {
+      "spark_a_used_gib": 115.55,
+      "spark_b_used_gib": 118.37,
+      "spill_gib": 0.0
+    }
+  },
+  "fabric_counters": {
+    "baseline": {
+      "rocep1s0f0_packet_seq_err": 2,
+      "rocep1s0f1_packet_seq_err": 0,
+      "rocep2p1s0f0_packet_seq_err": 0,
+      "rocep2p1s0f1_packet_seq_err": 3,
+      "packet_seq_err_delta_observed": "847 on f0 and 1376 on domain-1 f1",
+      "out_of_sequence_delta_observed": "775 on f0 and 967 on domain-1 f1",
+      "roce_adp_retrans_delta_observed": "69 on f0 and 72 on domain-1 f1"
+    },
+    "interpretation": "Requests and data completed, but hardware counters increased during the benchmark. Do not claim a zero-new-drop acceptance; fabric tuning remains a separate HOLD."
+  },
+  "verification": {
+    "spark_tests": "74 passed before final control-script polish",
+    "pico_target_tests": "10 passed after control-script polish",
+    "cargo_tests": "56 passed",
+    "ring_contract": "contract=ok",
+    "fabric_verify": "4 cables, 16 relay rules/routes, reboot-persistent"
+  }
+}

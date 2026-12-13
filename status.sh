@@ -3,9 +3,14 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-[ -f "$ROOT/.env" ] && source "$ROOT/.env"
+if [ -n "${ENV_FILE:-}" ] && [ -f "$ENV_FILE" ]; then
+  # shellcheck disable=SC1090
+  source "$ENV_FILE"
+elif [ -f "$ROOT/.env" ]; then
+  source "$ROOT/.env"
+fi
 
-export FLEET="${FLEET_CONF:-$ROOT/fleet.conf}"
+export FLEET="${FLEET_CONF:-${FLEET:-$ROOT/fleet.conf}}"
 LISTEN_PORT="${LISTEN_PORT:-8888}"
 API_KEY_FILE="${API_KEY_FILE:-$HOME/api-key}"
 
