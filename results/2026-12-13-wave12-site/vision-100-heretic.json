@@ -1,0 +1,100 @@
+[
+  {
+    "test": "one_image_ocr",
+    "status": 200,
+    "answer": "7319",
+    "usage": {
+      "prompt_tokens": 403,
+      "completion_tokens": 3,
+      "total_tokens": 406,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prefill_time_ms": 234.223,
+      "decode_time_ms": 66.258
+    },
+    "seconds": 0.88
+  },
+  {
+    "test": "two_images_ocr",
+    "status": 200,
+    "answer": "7319\n8624",
+    "usage": {
+      "prompt_tokens": 791,
+      "completion_tokens": 6,
+      "total_tokens": 797,
+      "prompt_tokens_details": {
+        "cached_tokens": 384
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prefill_time_ms": 363.312,
+      "decode_time_ms": 110.454
+    },
+    "seconds": 0.63
+  },
+  {
+    "test": "101_images_rejected",
+    "status": 400,
+    "error": {
+      "message": "at most 100 images per request",
+      "type": "invalid_request_error",
+      "param": null,
+      "code": 400
+    },
+    "seconds": 0.0
+  },
+  {
+    "test": "broken_image_rejected",
+    "status": 400,
+    "error": {
+      "message": "cannot read the image: cannot identify image file <_io.BytesIO object at 0xe7a0acd99850>",
+      "type": "invalid_request_error",
+      "param": null,
+      "code": 400
+    },
+    "seconds": 0.03
+  },
+  {
+    "test": "100_images_ocr",
+    "status": 200,
+    "answer": "7319, 8624",
+    "usage": {
+      "prompt_tokens": 38328,
+      "completion_tokens": 7,
+      "total_tokens": 38335,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prefill_time_ms": 6123.493,
+      "decode_time_ms": 84.141
+    },
+    "seconds": 20.16
+  },
+  {
+    "test": "text_after_images",
+    "status": 200,
+    "answer": "391",
+    "usage": {
+      "prompt_tokens": 19,
+      "completion_tokens": 2,
+      "total_tokens": 21,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prefill_time_ms": 90.69,
+      "decode_time_ms": 39.69
+    },
+    "seconds": 0.14
+  }
+]

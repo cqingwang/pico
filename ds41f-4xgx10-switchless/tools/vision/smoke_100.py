@@ -4,6 +4,7 @@ import argparse
 import base64
 import io
 import json
+import os
 import time
 import urllib.error
 import urllib.request
@@ -21,6 +22,7 @@ HEADERS = {'Content-Type': 'application/json'}
 if args.key_file:
     HEADERS['Authorization'] = 'Bearer ' + args.key_file.read_text().strip()
 RESULTS = []
+MODEL = os.environ.get('MODEL', 'deepseek-v4.1-flash')
 
 def card(index, code):
     image = Image.new('RGB', (768, 768), '#f4f4f4')
@@ -33,7 +35,7 @@ def card(index, code):
     return {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,' + base64.b64encode(buffer.getvalue()).decode()}}
 
 def chat(name, content, expected=None, status=200, **extra):
-    body = {'messages': [{'role': 'user', 'content': content}], 'temperature': 0, 'max_tokens': 96,
+    body = {'model': MODEL, 'messages': [{'role': 'user', 'content': content}], 'temperature': 0, 'max_tokens': 96,
             'reasoning_effort': 'none', **extra}
     request = urllib.request.Request(URL, json.dumps(body).encode(), HEADERS)
     start = time.monotonic()

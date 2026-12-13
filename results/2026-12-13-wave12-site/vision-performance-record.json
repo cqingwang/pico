@@ -1,0 +1,196 @@
+{
+  "date": "2026-12-13",
+  "target": "pico",
+  "vision_enabled": true,
+  "image": {
+    "name": "dsgx10-vision:v2",
+    "id": "sha256:37f1d597830ca006d74304795d9b9765375cd953157d04fca8411fff2705cdda",
+    "size_bytes": 24415263787,
+    "encoder": "heretic inference/vision.py",
+    "loaded_tensors": 266,
+    "cuda_allocated_gib": 0.95,
+    "container_rss_gib": 1.42,
+    "memory_limit_gib": 6
+  },
+  "front": {
+    "vision_addr": "127.0.0.1:18950",
+    "max_image_rows_in_flight": 40000
+  },
+  "smoke_100": [
+    {
+      "test": "one_image_ocr",
+      "status": 200,
+      "answer": "7319",
+      "usage": {
+        "prompt_tokens": 403,
+        "completion_tokens": 3,
+        "total_tokens": 406,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        },
+        "prefill_time_ms": 234.223,
+        "decode_time_ms": 66.258
+      },
+      "seconds": 0.88
+    },
+    {
+      "test": "two_images_ocr",
+      "status": 200,
+      "answer": "7319\n8624",
+      "usage": {
+        "prompt_tokens": 791,
+        "completion_tokens": 6,
+        "total_tokens": 797,
+        "prompt_tokens_details": {
+          "cached_tokens": 384
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        },
+        "prefill_time_ms": 363.312,
+        "decode_time_ms": 110.454
+      },
+      "seconds": 0.63
+    },
+    {
+      "test": "101_images_rejected",
+      "status": 400,
+      "error": {
+        "message": "at most 100 images per request",
+        "type": "invalid_request_error",
+        "param": null,
+        "code": 400
+      },
+      "seconds": 0.0
+    },
+    {
+      "test": "broken_image_rejected",
+      "status": 400,
+      "error": {
+        "message": "cannot read the image: cannot identify image file <_io.BytesIO object at 0xe7a0acd99850>",
+        "type": "invalid_request_error",
+        "param": null,
+        "code": 400
+      },
+      "seconds": 0.03
+    },
+    {
+      "test": "100_images_ocr",
+      "status": 200,
+      "answer": "7319, 8624",
+      "usage": {
+        "prompt_tokens": 38328,
+        "completion_tokens": 7,
+        "total_tokens": 38335,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        },
+        "prefill_time_ms": 6123.493,
+        "decode_time_ms": 84.141
+      },
+      "seconds": 20.16
+    },
+    {
+      "test": "text_after_images",
+      "status": 200,
+      "answer": "391",
+      "usage": {
+        "prompt_tokens": 19,
+        "completion_tokens": 2,
+        "total_tokens": 21,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        },
+        "prefill_time_ms": 90.69,
+        "decode_time_ms": 39.69
+      },
+      "seconds": 0.14
+    }
+  ],
+  "smoke_100_summary": {
+    "single_image": {
+      "status": 200,
+      "answer": "7319",
+      "prompt_tokens": 403,
+      "prefill_ms": 234.223,
+      "seconds": 0.88
+    },
+    "two_images": {
+      "status": 200,
+      "answer": "7319\n8624",
+      "prompt_tokens": 791,
+      "prefill_ms": 363.312,
+      "seconds": 0.63
+    },
+    "hundred_images": {
+      "status": 200,
+      "answer": "7319, 8624",
+      "prompt_tokens": 38328,
+      "prefill_ms": 6123.493,
+      "seconds": 20.16
+    },
+    "101_images": {
+      "status": 400
+    },
+    "broken_image": {
+      "status": 400
+    },
+    "text_after": {
+      "status": 200,
+      "answer": "391"
+    }
+  },
+  "ttft_trials": {
+    "runs": 8,
+    "median_added_s": 0.36,
+    "median_image_ttft_s": 0.42,
+    "text_ttft_s_range": [
+      0.061,
+      0.066
+    ],
+    "encoder_log_ms_range": [
+      139,
+      151
+    ],
+    "engine_span_ms_range": [
+      85.6,
+      93.7
+    ],
+    "documented_encoder_ms": [
+      100,
+      160
+    ],
+    "documented_added_ttft_s": [
+      0.17,
+      0.34
+    ],
+    "assessment": "encoder PASS; added TTFT marginal: median 0.36 s vs documented upper 0.34 s (+0.02 s)"
+  },
+  "text_control": {
+    "c1_off": {
+      "per_stream_tok_s": 135.3,
+      "agg_tok_s": 130.4,
+      "ttft_p95_ms": 145.2
+    },
+    "c24_off": {
+      "per_stream_tok_s": 29.6,
+      "agg_tok_s": 520.5,
+      "ttft_p95_ms": 355.2
+    },
+    "pre_vision_c24_agg_tok_s": 519.9,
+    "delta_c24_pct": 0.12
+  },
+  "sources": {
+    "smoke": "vision-100-heretic.json",
+    "concurrency": "heretic-concurrency-vision.json"
+  }
+}

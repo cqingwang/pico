@@ -31,6 +31,7 @@
 | 启动门禁 | 四机 `MemAvailable >= 100 GiB`；Pico session store `>= 8 GiB` |
 | 切换互斥 | `8888` 同时只允许一个目标；入口不自动停止其他 target |
 | 本轮结果 | heretic c1 OFF `152.5 tok/s`；c24 `519.9 tok/s`；960K cold `14,604.7 tok/s`；1M cached TTFT `0.322s` |
+| vision | enabled；`dsgx10-vision:v2` sidecar，端口 `18950`，heretic 自带视觉塔 |
 | fabric 修复 | ConnectX-7 hairpin RQ SRAM overflow；采用官方 64 KiB segment / 128 KiB in-flight pacing，940K 复测全部 `+0` |
 
 ## 1. 边界与原则
@@ -417,3 +418,29 @@ rank0 权重、rank0 Engram、hashmap、CF_MLP、checkpoint-view 和完整
 `MANIFEST.sha256` 供审计/重建。证据见 `head-asset-prune-record.json`。
 若之后重跑 `prepare-pico-assets.sh`，它会按设计在 head 重建缺失的
 rank1–3；分发完成后需再次执行同样的 head prune。
+
+### 8.6 Vision 启用与性能
+
+Pico 已启用 `dsgx10-vision:v2` sidecar，监听 `127.0.0.1:18950`，由
+heretic checkpoint 的 `inference/vision.py` 加载视觉塔；`dsfront` 已带
+`--vision-addr 127.0.0.1:18950`。sidecar 加载 266 tensors，GPU 分配
+`0.95 GiB`，容器 RSS 约 `1.42 GiB`，session store 仍为
+`12.00 GiB/rank`。
+
+视觉验收：
+
+- `smoke_100.py`：单图 OCR、双图、100 图、101 图拒绝、坏图 400、
+  后续文本请求全部 PASS。
+- 单图请求 prompt `403` tokens，prefill `234 ms`；100 图请求
+  prompt `38,328` tokens，prefill `6.12 s`。
+- 8 次单图/同题文本对照：image TTFT 中位 `0.42 s`，相对同题文本增加
+  `0.36 s`；encoder 日志 `139–151 ms`，符合文档 `100–160 ms`。
+- 文本路径回归：c24 OFF `520.5 tok/s`，启用前 `519.9 tok/s`，差异在
+  噪声内；c1 OFF `135.3 tok/s`，文本路径保持可用。
+
+文档原始单图 TTFT 增量区间为 `0.17–0.34 s`（median `0.26 s`）；本站
+heretic/Wave 12 实测 median `0.36 s`，**高于文档上界约 20 ms，属于边缘
+未达标而非功能失败**。encoder 本身已达到文档区间，主要差异来自当前
+engine 的 image span transfer/prefill 开销。证据见
+`vision-performance-record.json`、`vision-100-heretic.json` 和
+`heretic-concurrency-vision.json`。

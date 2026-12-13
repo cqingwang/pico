@@ -20,7 +20,8 @@ Complete, reproducible **4× NVIDIA DGX Spark** recipe and standalone **Pico v2 
 > **This site override (2026-12-13):** the active checkpoint is
 > `deepseek-ai/DeepSeek-V4.1-Flash-1017-heretic`, a full 48-shard
 > checkpoint converted through the standard `official` path. The OpenAI
-> model alias remains `deepseek-v4.1-flash`.
+> model alias remains `deepseek-v4.1-flash`. The vision sidecar
+> (`dsgx10-vision:v2`, port `18950`) is enabled.
 
 - **90.02 / 100 (`max`) & 88.11 / 100 (`low`) OpenLLMs Intelligence Index v1 (`1,108` items, Seed `20261202`, `T=1.0, p=1.0`, `0/0/0/0/0` integrity):** First local 4× DGX Spark build to break `90.0` (`+12.77` pts vs Wave 11 `low` `75.34`, `+1.53` pts & **2.05× faster** vs 100% Exact-FP8 W12B `88.49`) — hitting **`96.67%` AIME 2025+2026 (`58/60`)**, **`90.40%` GPQA Diamond**, **`80.00%` APPS-Competition**, **`99.39%` HumanEval-164**, **`98.15%` IFEval (`low`, `97.0%` strict)**, and **`82.42%` BFCL v3 (`low`)** with **`0` DSML leaks, `0` empty replies, `0` truncations, and `0` errors** across `5.03M` tokens!
 - **Float32 Gumbel-Max `+INF` Bug Fix + Bit-Exact `DSGB10_CERT=2` Certified LM-Head (`7630149`, `75f8a37`):** Eliminated the upstream `((float)(0xFFFFFF) + 0.5f) * 2^-24 == 1.0f` `+INF` token corruption bug (`0` CJK leaks at model-card `T=1.0, top_p=1.0`), cut matched-prefix decode KL `-74.7%` (`0.1061 -> 0.02689 nats`, `PPL 1.1162`), and added Cauchy-Schwarz **bit-exact Gumbel-max LM-head pruning (`DSGB10_CERT=2`)** — pruning **96.3%–99.6%** of BF16X LM-head CTAs at `T=1.0, p=1.0` with **`0 / 35,384` rank-row mismatches** (`13.3×` safety margin) and 100% bit-identical CRC32 outputs.

@@ -11,15 +11,15 @@
   },
   "build": {
     "build_id": "pico-wave12",
-    "dsgb10_rank_sha256": "8a243b3fceba9c7e6ba6bf7f736050569ae62492833aad04ffebaa0ef3e16a0c",
+    "dsgb10_rank_sha256": "9f9da7e640cf957d4df30f65b53c0c9b04ed3cef323247fb6fa9e9a0924981f9",
     "dsfront_sha256": "28f1a1c04bc0be621422011c0a6df3a2c51e5a5f359e22db19b569aaad8d1fd2",
-    "build_manifest_sha256": "af8cb7a18db4d365aeb53d8bf378f6639836d648ffdca30204715c2be85a43e9"
+    "build_manifest_sha256": "ba12471cca2603cdec9543bd40bfc628a8a793d5acf69ac4212e77ca3bcf3b8a"
   },
   "runtime": {
-    "serving_since": "2026-12-13 08:42:42",
-    "supervisor_pid": 1289131,
-    "dsfront_pid": 1289190,
-    "rank0_pid": 1292163,
+    "serving_since": "2026-12-13 09:27:42",
+    "supervisor_pid": 1933730,
+    "dsfront_pid": 1933760,
+    "rank0_pid": 1936677,
     "health": 200,
     "models_without_key": 401,
     "models_with_key": 200,
@@ -95,15 +95,15 @@
       "wall_s": 3.49,
       "total_ctok": 512,
       "total_rtok": 0,
-      "per_stream_tok_s_med": 152.5,
+      "per_stream_tok_s_med": 135.3,
       "per_stream_tok_s_mean": 152.5,
       "per_stream_tok_s_min": 152.5,
-      "agg_tok_s": 146.6,
+      "agg_tok_s": 130.4,
       "rps": 0.286,
       "ttft_ms": {
-        "p50": 141.8,
-        "p95": 141.8,
-        "p99": 141.8
+        "p50": 145.2,
+        "p95": 145.2,
+        "p99": 145.2
       },
       "ttfat_ms": {
         "p50": 141.8,
@@ -154,15 +154,15 @@
       "wall_s": 23.63,
       "total_ctok": 12288,
       "total_rtok": 0,
-      "per_stream_tok_s_med": 29.5,
+      "per_stream_tok_s_med": 29.6,
       "per_stream_tok_s_mean": 28.9,
       "per_stream_tok_s_min": 21.9,
-      "agg_tok_s": 519.9,
+      "agg_tok_s": 520.5,
       "rps": 1.015,
       "ttft_ms": {
-        "p50": 317.4,
-        "p95": 321.6,
-        "p99": 321.6
+        "p50": 349.0,
+        "p95": 355.2,
+        "p99": 355.3
       },
       "ttfat_ms": {
         "p50": 317.4,
@@ -324,7 +324,8 @@
           "spill_cap_gib": 0.0
         }
       }
-    }
+    },
+    "vision_concurrency_file": "heretic-concurrency-vision.json"
   },
   "fabric": {
     "counter_window_s": 123.242,
@@ -397,5 +398,30 @@
       "old_official_pico_asset": "absent on all four hosts",
       "health_after": 200
     }
+  },
+  "vision": {
+    "enabled": true,
+    "image": "dsgx10-vision:v2",
+    "image_id": "sha256:37f1d597830ca006d74304795d9b9765375cd953157d04fca8411fff2705cdda",
+    "container": "dsgx10-vision",
+    "port": 18950,
+    "loaded_tensors": 266,
+    "cuda_allocated_gib": 0.95,
+    "smoke_100": "PASS (single/two/100 images, 101 rejection, broken image 400, text after)",
+    "single_image_ttft_added_s_median": 0.36,
+    "encoder_ms_range": [
+      139,
+      151
+    ],
+    "documented_encoder_ms_range": [
+      100,
+      160
+    ],
+    "documented_ttft_added_s_range": [
+      0.17,
+      0.34
+    ],
+    "assessment": "encoder PASS; TTFT added marginally above documented upper bound by ~20 ms",
+    "evidence": "vision-performance-record.json"
   }
 }

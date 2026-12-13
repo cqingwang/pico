@@ -4,6 +4,7 @@ import argparse
 import base64
 import io
 import json
+import os
 import time
 import urllib.error
 import urllib.request
@@ -23,7 +24,8 @@ if args.key_file:
     headers['Authorization'] = 'Bearer ' + args.key_file.read_text().strip()
 video = {'type': 'video_url', 'video_url': {'url': 'data:video/mp4;base64,' + base64.b64encode(args.clip.read_bytes()).decode(), 'max_frames': args.max_frames}}
 question = 'Read the codes shown in successive scenes in chronological order. Reply with just the codes.' if args.expected else 'Describe what happens in this clip, in chronological order.'
-body = {'messages': [{'role': 'user', 'content': [video, {'type': 'text', 'text': question}]}],
+MODEL = os.environ.get('MODEL', 'deepseek-v4.1-flash')
+body = {'model': MODEL, 'messages': [{'role': 'user', 'content': [video, {'type': 'text', 'text': question}]}],
         'temperature': 0, 'max_tokens': 256, 'reasoning_effort': 'none'}
 results = []
 
