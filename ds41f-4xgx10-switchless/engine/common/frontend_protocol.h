@@ -46,6 +46,8 @@ enum SubmitFlags : uint32_t {
   kFlagPrediction = 16,
   // Wave 11: force exact sampling (disable RELAX_P) for structured JSON (response_format: json_object/json_schema).
   kFlagExact = 32,
+  // Wave 12: opt-in R5-A@300 recurrent-depth looping (d=2; default d=1 untouched).
+  kFlagLoop = 64,
 };
 
 // An image's span of the prompt: positions [start, start + rows), every id 129264 (<｜deepseek_image｜>);

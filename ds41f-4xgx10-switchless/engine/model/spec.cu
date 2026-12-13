@@ -101,7 +101,7 @@ ops::StepSamp samp_of(const Sampling& s) { return ops::StepSamp{s.seed, s.temper
 // stack4: cert_bodies > 0: the certified bodies follow the plain ones; a step takes them when every row's session is
 // greedy and asks no top logprobs (the sampler then needs the argmax alone).
 __global__ void k_spec_in(const ops::StepIn* ring, uint32_t* counter, const ops::SpecState* ss, ops::StepIn* d,
-                          cudaGraphConditionalHandle h, int cert_bodies) {
+                          cudaGraphConditionalHandle h, int cert_bodies, int cert_sampled) {
   constexpr int n = sizeof(ops::StepIn) / 4;
   static_assert(sizeof(ops::StepIn) % 4 == 0, "StepIn");
   const uint32_t slot = *counter % ops::kInSlots;
@@ -123,7 +123,10 @@ __global__ void k_spec_in(const ops::StepIn* ring, uint32_t* counter, const ops:
       bool ok = d->rows >= 1 && d->rows <= cert_bodies;
       for (int r = 0; ok && r < d->rows; ++r) {
         const ops::StepSamp& sp = d->samp[min(max(d->sess[r], 0), ops::kMaxSess - 1)];
-        ok = !(sp.temperature > 0.f) && sp.n_top <= 0;
+        const int tk = sp.top_k > 0 ? (sp.top_k & (ops::kSampExact - 1)) : 0;
+        const bool greedy = !(sp.temperature > 0.f);
+        const bool gum_ok = cert_sampled && sp.temperature > 0.f && sp.top_p >= 1.f && tk == 0;
+        ok = (greedy || gum_ok) && sp.n_top <= 0;
       }
       if (ok) cv = cert_bodies;
     }
@@ -201,6 +204,33 @@ struct IfHandles {
   cudaGraphConditionalHandle h[ops::kMaxSess];
   int n;  // entries with an if node (the batch graph's bents); the others' handles do not exist
 };
+struct WideNd {
+  int n = 0;
+  int t[4]{};
+  int nd[4]{};
+};
+__host__ __device__ inline int pick_wide_nd(int S, int def_nd, WideNd w) {
+  int out = def_nd;
+  for (int i = 0; i < w.n; ++i)
+    if (S >= w.t[i]) out = w.nd[i];
+  return out < 1 ? 1 : out > def_nd ? def_nd : out;
+}
+WideNd parse_wide_nd(int def_nd) {
+  WideNd w{};
+  const char* e = getenv("DSGB10_DRAFT_WIDE_ND");
+  if (!e || !*e) return w;
+  const char* p = e;
+  while (*p && w.n < 4) {
+    int th = 0, nd = 0, used = 0;
+    if (std::sscanf(p, "%d:%d%n", &th, &nd, &used) != 2 || th < 1 || nd < 1 || nd > def_nd)
+      die("spec: DSGB10_DRAFT_WIDE_ND=%s (expected T1:N1[,T2:N2] with 1 <= N <= %d)", e, def_nd);
+    w.t[w.n] = th, w.nd[w.n] = nd, ++w.n;
+    p += used;
+    if (*p == ',') ++p;
+    else if (*p) die("spec: DSGB10_DRAFT_WIDE_ND=%s", e);
+  }
+  return w;
+}
 __global__ void k_accept_wide_prep(const ops::StepIn* in, const ops::SpecState* ss, int* acc_pos, int* bstart,
                                    int R_body) {
   const int t = threadIdx.x;
@@ -221,8 +251,8 @@ __global__ void k_prefill_acc_pos(const ops::StepIn* in, int* acc_pos, int R_bod
 
 __global__ void k_spec_in_batch(const ops::StepIn* ring, uint32_t* counter, const ops::SpecState* ss, ops::StepIn* d,
                                 int* row0, int* stab, int* bent, int* pstab, cudaGraphConditionalHandle hsw,
-                                IfHandles hif, cudaGraphConditionalHandle hpass, IfHandles hchk, int ndb, int xmask,
-                                int xbase, int cgm, int wide_acc) {
+                                IfHandles hif, cudaGraphConditionalHandle hpass, IfHandles hchk, int ndb, WideNd wn,
+                                int xmask, int xbase, int cgm, int wide_acc) {
   constexpr int n = sizeof(ops::StepIn) / 4;
   const uint32_t slot = *counter % ops::kInSlots;
   for (int i = threadIdx.x; i < n; i += blockDim.x)
@@ -233,7 +263,12 @@ __global__ void k_spec_in_batch(const ops::StepIn* ring, uint32_t* counter, cons
     else ops::spec_batch_row0(*d, row0);  // a given step: the host's layout, one row per entry on
     for (int k = 0; k < ops::kMaxSess; ++k)
       for (int j = 0; j < dspark::kMaxAcc; ++j) stab[k * dspark::kMaxAcc + j] = d->sess_slot[k];
-    const int S = ops::spec_batch_passes(*d, bent, pstab, ndb);
+    int s_cnt = 0;
+    const int ns = d->nsess < 1 ? 1 : d->nsess > ops::kMaxSess ? ops::kMaxSess : d->nsess;
+    for (int k = 0; k < ns; ++k)
+      if (d->sess_on[k]) ++s_cnt;
+    const int ndb_s = pick_wide_nd(s_cnt, ndb, wn);
+    const int S = ops::spec_batch_passes(*d, bent, pstab, ndb_s);
     *counter += 1;
     int body = ops::spec_body(d->rows);  // wide64: a bucket's body past kDecodeRows
     // copy drafts (DSGB10_EXACT_SOLO): a wide step of ONE entry's rows (a copy step) takes its bucket's exact body
@@ -1044,8 +1079,8 @@ cudaGraphExec_t Model::Impl::spec_graph(int ctx) {
   CUDA_CHECK(cudaGraphConditionalHandleCreate(&h, g, 0, 0));
   // the step's rows, and the switch's value
   CUDA_CHECK(cudaStreamBeginCaptureToGraph(st, g, nullptr, nullptr, 0, mode));
-  const int cert_bodies = cert.on && head_coded ? kMaxSessRows : 0;  // stack4
-  k_spec_in<<<1, 128, 0, st>>>(in_h, in_ctr, sp.ss, in_d, h, cert_bodies);
+  const int cert_bodies = cert.on && head_coded ? kMaxSessRows : 0;  // stack4 + Wave 12 CERT=2
+  k_spec_in<<<1, 128, 0, st>>>(in_h, in_ctr, sp.ss, in_d, h, cert_bodies, cert.sampled ? 1 : 0);
   CUDA_CHECK(cudaGetLastError());
   cudaStreamCaptureStatus cs;
   const cudaGraphNode_t* deps = nullptr;
@@ -1204,8 +1239,14 @@ cudaGraphExec_t Model::Impl::spec_batch_graph(int ctx, bool cg) {
   for (int k = 0; k < hchk.n; ++k) CUDA_CHECK(cudaGraphConditionalHandleCreate(&hchk.h[k], g, 0, 0));
   // the step's rows, the switch's value, the ifs' and the passes' switch's
   CUDA_CHECK(cudaStreamBeginCaptureToGraph(st, g, nullptr, nullptr, 0, mode));
+  const WideNd wn = parse_wide_nd(dspark::draft_rows_batch());
+  if (wn.n > 0 && rank == 0 && gmap.empty()) {
+    std::fprintf(stderr, "spec: DSGB10_DRAFT_WIDE_ND adaptive batch draft rows (default %d):", dspark::draft_rows_batch());
+    for (int i = 0; i < wn.n; ++i) std::fprintf(stderr, " S>=%d->%d", wn.t[i], wn.nd[i]);
+    std::fprintf(stderr, "\n");
+  }
   k_spec_in_batch<<<1, 128, 0, st>>>(in_h, in_ctr, sp.ss, in_d, sp.row0, sp.stab, sp.bent, sp.pstab, hsw, hif, hpass,
-                                     hchk, dspark::draft_rows_batch(), xmask, pb, cg ? 1 : 0, wide_acc ? 1 : 0);
+                                     hchk, dspark::draft_rows_batch(), wn, xmask, pb, cg ? 1 : 0, wide_acc ? 1 : 0);
   CUDA_CHECK(cudaGetLastError());
   cudaStreamCaptureStatus cs;
   const cudaGraphNode_t* deps = nullptr;
@@ -1345,6 +1386,7 @@ cudaGraphExec_t Model::Impl::spec_batch_graph(int ctx, bool cg) {
       cudaGraph_t body = pp.conditional.phGraph_out[S - 1];
       CUDA_CHECK(cudaStreamBeginCaptureToGraph(st, body, nullptr, nullptr, 0, mode));
       // wide64: DSGB10_DRAFT1=T: T or more entries draft in one pass (Draft::draft_batch_wide), not passes of 3
+      const int ndb_s = pick_wide_nd(S, dspark::draft_rows_batch(), wn);
       const int per = draft1_min() > 0 && S >= draft1_min() ? std::min(S, dspark::kWideEnts) : dspark::batch_ents();
       for (int c0 = 0; c0 < S; c0 += per) {
         dspark::Draft::BatchPass bp{};
@@ -1352,7 +1394,8 @@ cudaGraphExec_t Model::Impl::spec_batch_graph(int ctx, bool cg) {
         bp.n = std::min(per, S - c0);
         bp.tok = &sp.ss[0].bonus;
         bp.tok_stride = (int)(sizeof(ops::SpecState) / sizeof(int32_t));
-        bp.slot = sp.pstab + (size_t)c0 * dspark::draft_rows_batch();
+        bp.slot = sp.pstab + (size_t)c0 * ndb_s;
+        bp.nd = wn.n > 0 ? ndb_s : 0;
         sp.draft->draft_batch(bp, st);
       }
       CUDA_CHECK(cudaStreamEndCapture(st, &cap));

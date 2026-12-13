@@ -19,6 +19,7 @@
 #include "common/check.h"
 #include "kernels/dsk.h"
 #include "model/model.h"
+#include "model/loop.h"
 #include "model/ops.h"
 
 namespace model {
@@ -142,6 +143,14 @@ struct Model::Impl {
   uint8_t *ring_kv[kLayers], *ring_sc[kLayers];
   detail::KvSrc kvs[kKvSlots];
   uint8_t *ring_kv0[kLayers], *ring_sc0[kLayers];
+  // Opt-in recurrent-depth looping (R5-A@300): isolated pass-1 SWA KV rings (L24..35) + adapter state
+  loop::State loop_st;
+  int loop_depth = 1, loop_pass = 0;
+  uint8_t *loop_ring_kv0[loop::kCoreLayers] = {}, *loop_ring_sc0[loop::kCoreLayers] = {};
+  uint8_t *loop_ring_kv[loop::kCoreLayers] = {}, *loop_ring_sc[loop::kCoreLayers] = {};
+  const loop::LayerLoRA* active_loop_lora(int L) const { return loop_st.active_lora(L, loop_depth, loop_pass); }
+  void loop_shared_expert(int L, int M, const bf16* y_in, const uint8_t* yq_in, const uint8_t* ys_in,
+                          bf16* shout, const loop::LayerLoRA& ll, bool prefill_sp, int Q, int r0, int n);
   detail::KvSrc kvs0[kKvSlots];
   int nslots = 1, cur_slot = 0;  // logical slots (the server's), the current one
   int nunits = 1, cur_unit = 0;  // physical units (config.h kUnitMul): what slot tables and strides index
@@ -256,7 +265,7 @@ struct Model::Impl {
   // cross-rank threshold per step row, and the exact head kernel on the CTAs that the bound cannot exclude. The
   // sampler then finds the token the full head gives (cert_head, model.cu).
   struct Cert {
-    bool on = false, check = false, relax_ok = false;
+    bool on = false, sampled = false, check = false, relax_ok = false;
     int force = 0;        // DSGB10_CERT_FORCE=N: every Nth step runs every CTA (the fallback, exercised)
     float bscale = 1.f;   // DSGB10_CERT_BSCALE: the bound scaled up (more survivors; measurement)
     const uint8_t *h8 = nullptr, *h8s = nullptr;  // the FP8 copy and its scales (dspark's)

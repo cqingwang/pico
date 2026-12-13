@@ -1246,7 +1246,7 @@ __global__ void __launch_bounds__(256)
 
 void gemm_bf16x_head(const __nv_bfloat16* x, const __nv_bfloat16* norm_w, float eps, int M, const uint8_t* W,
                      int N, int K, float* yf, __nv_bfloat16* pre, cudaStream_t st) {
-  if (M < 1 || M > 576 || (N & 63) || (K & 31) || !pre)
+  if (M < 1 || M > 640 || (N & 63) || (K & 31) || !pre)
     die("gemm_bf16x_head: unsupported M=%d N=%d K=%d", M, N, K);
   rmsnorm(x, norm_w, M, K, eps, pre, nullptr, nullptr, st, 0);
   const int G = (M + 15) / 16;
@@ -1258,7 +1258,8 @@ void gemm_bf16x_head(const __nv_bfloat16* x, const __nv_bfloat16* norm_w, float 
   else if (G <= 20) launch_pdl(k_gemm_bf16x_head<20>, grid, blk, 0, st, true, pre, M, W, N, K, yf);
   else if (G <= 24) launch_pdl(k_gemm_bf16x_head<24>, grid, blk, 0, st, true, pre, M, W, N, K, yf);
   else if (G <= 30) launch_pdl(k_gemm_bf16x_head<30>, grid, blk, 0, st, true, pre, M, W, N, K, yf);
-  else              launch_pdl(k_gemm_bf16x_head<36>, grid, blk, 0, st, true, pre, M, W, N, K, yf);
+  else if (G <= 36) launch_pdl(k_gemm_bf16x_head<36>, grid, blk, 0, st, true, pre, M, W, N, K, yf);
+  else              launch_pdl(k_gemm_bf16x_head<40>, grid, blk, 0, st, true, pre, M, W, N, K, yf);
 }
 
 void gemv_bf16_norm_rows(const __nv_bfloat16* x, const __nv_bfloat16* norm_w, float eps, int M, const uint8_t* W,

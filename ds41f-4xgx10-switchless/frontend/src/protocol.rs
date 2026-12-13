@@ -31,6 +31,7 @@ pub const FLAG_IMAGES: u32 = 8;
 pub const FLAG_PREDICTION: u32 = 16;
 /// Wave 11: force exact sampling (disable RELAX_P) for structured JSON response_format requests.
 pub const FLAG_EXACT: u32 = 32;
+pub const FLAG_LOOP: u32 = 64;
 
 pub const TOK_LOGPROBS: u32 = 1;
 pub const TOK_TOP: u32 = 2;

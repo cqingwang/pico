@@ -29,7 +29,7 @@ for rank in 0 1 2 3; do
   [ -s "$ASSET_ROOT/engram-src/engram-l14-r${rank}of4.bin" ] || die "rank${rank} Engram L14 is missing"
 done
 [ -s "$ASSET_ROOT/engram-src/engram_hashmap.bin" ] || die "Engram hashmap is missing"
-[ -s "$RUNTIME_ASSETS/assets/cfmlp_wave3.bin" ] || die "cfmlp_wave3.bin is missing"
+[ -s "$RUNTIME_ASSETS/assets/cfmlp_wave12.bin" ] || die "cfmlp_wave12.bin is missing"
 [ -s "$RUNTIME_ASSETS/assets/cfmlp_cml.bin" ] || die "cfmlp_cml.bin is missing"
 
 worker_rows=()
@@ -130,13 +130,13 @@ for row in "${worker_rows[@]}"; do
     "$ENGRAM_ROOT/engram-l14-r${rank}of4.bin"
   sync_file "$ASSET_ROOT/engram-src/engram_hashmap.bin" \
     "$ENGRAM_ROOT/engram_hashmap.bin"
-  sync_file "$RUNTIME_ASSETS/assets/cfmlp_wave3.bin" \
-    "$RUNTIME_ASSETS/assets/cfmlp_wave3.bin"
+  sync_file "$RUNTIME_ASSETS/assets/cfmlp_wave12.bin" \
+    "$RUNTIME_ASSETS/assets/cfmlp_wave12.bin"
   sync_file "$RUNTIME_ASSETS/assets/cfmlp_cml.bin" \
     "$RUNTIME_ASSETS/assets/cfmlp_cml.bin"
 
   "${ssh_base[@]}" "$ssh_target" \
-    "test -s '$ASSET_ROOT/weights/rank${rank}.dsw' && test -s '$ENGRAM_ROOT/engram-l1-r${rank}of4.bin' && test -s '$ENGRAM_ROOT/engram-l14-r${rank}of4.bin' && test -s '$ENGRAM_ROOT/engram_hashmap.bin' && test -s '$RUNTIME_ASSETS/assets/cfmlp_wave3.bin' && test -s '$RUNTIME_ASSETS/assets/cfmlp_cml.bin'" \
+    "test -s '$ASSET_ROOT/weights/rank${rank}.dsw' && test -s '$ENGRAM_ROOT/engram-l1-r${rank}of4.bin' && test -s '$ENGRAM_ROOT/engram-l14-r${rank}of4.bin' && test -s '$ENGRAM_ROOT/engram_hashmap.bin' && test -s '$RUNTIME_ASSETS/assets/cfmlp_wave12.bin' && test -s '$RUNTIME_ASSETS/assets/cfmlp_cml.bin'" \
     || die "rank ${rank} asset set is incomplete on ${ssh_target}"
   echo "rank ${rank} assets verified on ${ssh_target}"
 done

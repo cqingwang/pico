@@ -35,12 +35,13 @@ __global__ void k_router_topk(const float* __restrict__ logits, const float* __r
   if (lane < kTopK) idx[warp * kTopK + lane] = id, wts[warp * kTopK + lane] = wv;
 }
 
-__device__ __forceinline__ bool oea_row_exact(int r, int M, const int* sess, const int* rows, const int32_t* tok,
-                                              const int32_t* pos, const int32_t* slot, const int32_t* state,
-                                              int max_units, bool dsml_guard, bool think_guard) {
-  if (!state || !tok || !pos || !slot || max_units <= 0 || (!dsml_guard && !think_guard)) return false;
+// Returns bitmask: bit 0 = in DSML tool call (when dsml_guard), bit 1 = in <think> (when check_think).
+__device__ __forceinline__ int oea_row_flags(int r, int M, const int* sess, const int* rows, const int32_t* tok,
+                                             const int32_t* pos, const int32_t* slot, const int32_t* state,
+                                             int max_units, bool dsml_guard, bool check_think) {
+  if (!state || !tok || !pos || !slot || max_units <= 0 || (!dsml_guard && !check_think)) return 0;
   const int live_end = rows ? min(max(*rows, 1), M) : M;
-  if (r >= live_end) return false;
+  if (r >= live_end) return 0;
   const int my_sess = sess ? sess[r] : 0;
   int r0 = r;
   if (sess) {
@@ -49,13 +50,17 @@ __device__ __forceinline__ bool oea_row_exact(int r, int M, const int* sess, con
     r0 = 0;
   }
   const int u = min(max(slot[r0], 0), max_units - 1);
+  int flags = 0;
   if (dsml_guard) {
     const int dp = state[u];
-    if (dp >= 0 && dp == pos[r0] && state[max_units + u] == tok[r0]) return true;
-    for (int j = r0; j <= r; ++j)
-      if (tok[j] == 128825) return true;
+    bool ds = (dp >= 0 && dp == pos[r0] && state[max_units + u] == tok[r0]);
+    if (!ds) {
+      for (int j = r0; j <= r; ++j)
+        if (tok[j] == 128825) { ds = true; break; }
+    }
+    if (ds) flags |= 1;
   }
-  if (think_guard) {
+  if (check_think) {
     const int tp = state[2 * max_units + u];
     bool th = (tp >= 0 && tp == pos[r0] && state[3 * max_units + u] == tok[r0]);
     for (int j = r0; j <= r; ++j) {
@@ -63,40 +68,54 @@ __device__ __forceinline__ bool oea_row_exact(int r, int M, const int* sess, con
       if (tj == 128821) th = true;
       else if (tj == 128822 || tj == 1) th = false;
     }
-    if (th) return true;
+    if (th) flags |= 2;
   }
-  return false;
+  return flags;
 }
 
 // wide64: batch-aware re-routing (night T3, common.cuh router_row_oea) for a whole step's rows in one CTA: the
 // batch's core (every row's top k0), then each row's picks preferring the core among its top kp.
 __global__ void __launch_bounds__(1024) k_router_topk_oea(const float* __restrict__ logits, const float* __restrict__ bias,
                                                           int E, int M, int* __restrict__ idx, float* __restrict__ wts,
-                                                          float route_scale, int k0, int kp, const int* sess,
-                                                          const int* rows, float prune_tau, int prune_min_k, int core_only,
-                                                          const int32_t* tok, const int32_t* pos, const int32_t* slot,
-                                                          const int32_t* state, int max_units, bool dsml_guard,
-                                                          bool think_guard) {
+                                                          float route_scale, int k0, int kp, int think_k0, int think_kp,
+                                                          const int* sess, const int* rows, float prune_tau, int prune_min_k,
+                                                          int core_only, const int32_t* tok, const int32_t* pos,
+                                                          const int32_t* slot, const int32_t* state, int max_units,
+                                                          bool dsml_guard, bool think_guard) {
   __shared__ uint32_t cmask[16];
   const int tid = threadIdx.x, lane = tid & 31;
   pdl_launch_dependents();
   pdl_wait();
   if (tid < 16) cmask[tid] = 0;
   const bool multi = !sess || sess[min(max(*rows, 1), M) - 1] != sess[0];
+  const bool check_think = think_guard || think_k0 > 0;
   __syncthreads();
   for (int r = tid >> 5; r < M; r += blockDim.x >> 5) {
     int id;
     float w;
     router_row(logits + (size_t)r * E, bias, E, route_scale, id, w);
-    if (lane < k0) atomicOr(&cmask[id >> 5], 1u << (id & 31));
+    int rk0 = k0;
+    if (think_k0 > 0) {
+      const int fl = oea_row_flags(r, M, sess, rows, tok, pos, slot, state, max_units, false, true);
+      if (fl & 2) rk0 = think_k0;
+    }
+    if (lane < rk0) atomicOr(&cmask[id >> 5], 1u << (id & 31));
   }
   __syncthreads();
   for (int r = tid >> 5; r < M; r += blockDim.x >> 5) {
-    const bool row_ex = oea_row_exact(r, M, sess, rows, tok, pos, slot, state, max_units, dsml_guard, think_guard);
+    const int fl = oea_row_flags(r, M, sess, rows, tok, pos, slot, state, max_units, dsml_guard, check_think);
+    const bool dsml_ex = (fl & 1) != 0;
+    const bool in_think = (fl & 2) != 0;
+    const bool row_ex = dsml_ex || (in_think && think_guard);
     int id;
     float w;
-    if (multi && !row_ex) router_row_oea(logits + (size_t)r * E, bias, E, route_scale, cmask, k0, kp, id, w);
-    else router_row(logits + (size_t)r * E, bias, E, route_scale, id, w);  // exact: one session's or <think>/DSML rows
+    if (multi && !row_ex) {
+      const int use_k0 = (in_think && think_k0 > 0) ? think_k0 : k0;
+      const int use_kp = (in_think && think_k0 > 0) ? think_kp : kp;
+      router_row_oea(logits + (size_t)r * E, bias, E, route_scale, cmask, use_k0, use_kp, id, w);
+    } else {
+      router_row(logits + (size_t)r * E, bias, E, route_scale, id, w);  // exact: one session's or <think>/DSML rows
+    }
     const bool do_prune = !row_ex && ((prune_tau > 0.f && prune_min_k < kTopK) || (core_only > 0 && multi));
     if (do_prune) {
       float allw[kTopK];
@@ -154,8 +173,10 @@ __global__ void k_oea_zero() {
 }
 
 __global__ void __launch_bounds__(128) k_oea_pass1(const float* __restrict__ logits, const float* __restrict__ bias,
-                                                   int E, int M, float route_scale, int k0, const int* sess,
-                                                   const int* rows) {
+                                                   int E, int M, float route_scale, int k0, int think_k0,
+                                                   const int* sess, const int* rows, const int32_t* tok,
+                                                   const int32_t* pos, const int32_t* slot, const int32_t* state,
+                                                   int max_units) {
   const bool multi = !sess || sess[min(max(*rows, 1), M) - 1] != sess[0];
   if (!multi) return;
   const int r = (blockIdx.x * blockDim.x + threadIdx.x) >> 5;
@@ -164,16 +185,21 @@ __global__ void __launch_bounds__(128) k_oea_pass1(const float* __restrict__ log
   int id;
   float w;
   router_row(logits + (size_t)r * E, bias, E, route_scale, id, w);
-  if (lane < k0) atomicOr(&g_oea_cmask[id >> 5], 1u << (id & 31));
+  int rk0 = k0;
+  if (think_k0 > 0) {
+    const int fl = oea_row_flags(r, M, sess, rows, tok, pos, slot, state, max_units, false, true);
+    if (fl & 2) rk0 = think_k0;
+  }
+  if (lane < rk0) atomicOr(&g_oea_cmask[id >> 5], 1u << (id & 31));
 }
 
 __global__ void __launch_bounds__(128) k_oea_pass2(const float* __restrict__ logits, const float* __restrict__ bias,
                                                    int E, int M, int* __restrict__ idx, float* __restrict__ wts,
-                                                   float route_scale, int k0, int kp, const int* sess,
-                                                   const int* rows, float prune_tau, int prune_min_k, int core_only,
-                                                   const int32_t* tok, const int32_t* pos, const int32_t* slot,
-                                                   const int32_t* state, int max_units, bool dsml_guard,
-                                                   bool think_guard) {
+                                                   float route_scale, int k0, int kp, int think_k0, int think_kp,
+                                                   const int* sess, const int* rows, float prune_tau, int prune_min_k,
+                                                   int core_only, const int32_t* tok, const int32_t* pos,
+                                                   const int32_t* slot, const int32_t* state, int max_units,
+                                                   bool dsml_guard, bool think_guard) {
   __shared__ uint32_t cmask[16];
   const int tid = threadIdx.x, lane = tid & 31;
   if (tid < 16) cmask[tid] = g_oea_cmask[tid];
@@ -182,11 +208,19 @@ __global__ void __launch_bounds__(128) k_oea_pass2(const float* __restrict__ log
   const int r = (blockIdx.x * blockDim.x + tid) >> 5;
   if (r >= M) return;
   const bool multi = !sess || sess[min(max(*rows, 1), M) - 1] != sess[0];
-  const bool row_ex = oea_row_exact(r, M, sess, rows, tok, pos, slot, state, max_units, dsml_guard, think_guard);
+  const int fl = oea_row_flags(r, M, sess, rows, tok, pos, slot, state, max_units, dsml_guard, think_guard || think_k0 > 0);
+  const bool dsml_ex = (fl & 1) != 0;
+  const bool in_think = (fl & 2) != 0;
+  const bool row_ex = dsml_ex || (in_think && think_guard);
   int id;
   float w;
-  if (multi && !row_ex) router_row_oea(logits + (size_t)r * E, bias, E, route_scale, cmask, k0, kp, id, w);
-  else router_row(logits + (size_t)r * E, bias, E, route_scale, id, w);
+  if (multi && !row_ex) {
+    const int use_k0 = (in_think && think_k0 > 0) ? think_k0 : k0;
+    const int use_kp = (in_think && think_k0 > 0) ? think_kp : kp;
+    router_row_oea(logits + (size_t)r * E, bias, E, route_scale, cmask, use_k0, use_kp, id, w);
+  } else {
+    router_row(logits + (size_t)r * E, bias, E, route_scale, id, w);
+  }
   const bool do_prune = !row_ex && ((prune_tau > 0.f && prune_min_k < kTopK) || (core_only > 0 && multi));
   if (do_prune) {
     float allw[kTopK];
@@ -269,17 +303,36 @@ void router_topk_oea(const float* logits, const float* bias, int M, int E, int* 
     const char* e = std::getenv("DSGB10_THINK_EXACT_WIDE_MAXR");
     return e ? std::atoi(e) : 128;
   }();
+  struct ThinkOea {
+    int k0;
+    int kp;
+  };
+  static const ThinkOea toea = [] {
+    ThinkOea t{0, 0};
+    if (const char* e = std::getenv("DSGB10_THINK_OEA")) {
+      int a = 0, b = 0;
+      if (std::sscanf(e, "%d,%d", &a, &b) == 2 && a >= 1 && a < kTopK && b >= kTopK && b <= 24) {
+        t = {a, b};
+        std::fprintf(stderr, "router: DSGB10_THINK_OEA=%d,%d (per-row gentle OEA inside <think>; DSML stays 6/6 exact)\n", a, b);
+      } else {
+        die("DSGB10_THINK_OEA=%s: expected K0,KP with 1 <= K0 < 6, 6 <= KP <= 24", e);
+      }
+    }
+    return t;
+  }();
   const bool use_think = think_exact && (think_wide_maxr == 0 || M <= think_wide_maxr);
-  const int32_t* st_ptr = (dsml_exact || use_think) ? state : nullptr;
+  const int tk0 = use_think ? 0 : toea.k0;
+  const int tkp = use_think ? 0 : toea.kp;
+  const int32_t* st_ptr = (dsml_exact || use_think || tk0 > 0) ? state : nullptr;
   if (M > 32) {
     const dim3 grid((M + 3) / 4);
     k_oea_zero<<<1, 32, 0, st>>>();
-    k_oea_pass1<<<grid, 128, 0, st>>>(logits, bias, E, M, route_scale, k0, sess, rows);
-    launch_pdl(k_oea_pass2, grid, dim3(128), 0, st, true, logits, bias, E, M, idx, wts, route_scale, k0, kp,
+    k_oea_pass1<<<grid, 128, 0, st>>>(logits, bias, E, M, route_scale, k0, tk0, sess, rows, tok, pos, slot, st_ptr, max_units);
+    launch_pdl(k_oea_pass2, grid, dim3(128), 0, st, true, logits, bias, E, M, idx, wts, route_scale, k0, kp, tk0, tkp,
                sess, rows, wp.tau, wp.min_k, wp.core_only, tok, pos, slot, st_ptr, max_units, dsml_exact, use_think);
     CUDA_CHECK(cudaGetLastError());
   } else {
-    launch_pdl(k_router_topk_oea, dim3(1), dim3(1024), 0, st, true, logits, bias, E, M, idx, wts, route_scale, k0, kp,
+    launch_pdl(k_router_topk_oea, dim3(1), dim3(1024), 0, st, true, logits, bias, E, M, idx, wts, route_scale, k0, kp, tk0, tkp,
                sess, rows, wp.tau, wp.min_k, wp.core_only, tok, pos, slot, st_ptr, max_units, dsml_exact, use_think);
   }
 }

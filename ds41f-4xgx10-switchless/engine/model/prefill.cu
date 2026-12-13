@@ -557,8 +557,9 @@ void Model::Impl::ring_copy(int L, int p0, int p1, int base, bool to_lin) {
   constexpr size_t kv = kHead, sc = kHead / 32;
   for (int q = p0; q < p1;) {
     const int slot = q & (attn::kRing - 1), n = std::min(p1 - q, attn::kRing - slot);
-    uint8_t* rk = ring_kv[L] + slot * kv;
-    uint8_t* rs = ring_sc[L] + slot * sc;
+    const bool lp1 = loop_pass >= 1 && L >= loop::kCoreStart && L < loop::kCoreEnd && loop_ring_kv[L - loop::kCoreStart];
+    uint8_t* rk = (lp1 ? loop_ring_kv[L - loop::kCoreStart] : ring_kv[L]) + slot * kv;
+    uint8_t* rs = (lp1 ? loop_ring_sc[L - loop::kCoreStart] : ring_sc[L]) + slot * sc;
     uint8_t* lk = p.lin_kv + (size_t)(q - base) * kv;
     uint8_t* ls = p.lin_sc + (size_t)(q - base) * sc;
     CUDA_CHECK(cudaMemcpyAsync(to_lin ? lk : rk, to_lin ? rk : lk, n * kv, cudaMemcpyDeviceToDevice, st));
@@ -610,10 +611,15 @@ void Model::Impl::attention_p(int L, int a, int M, const std::vector<std::pair<i
   if (pr) prof_rec(p, Prefill::kPrWqa, st);
   // this rank's rows of wq_a, wkv and the compressor (all of each), then every row by one all-gather
   const int ncomp = kv_src(L) && win_lo < 0 ? (ratio_of(L) > 1 ? 2 : 1) : 0;
+  const loop::LayerLoRA* ll = active_loop_lora(L);
   if (n > 0) {
     const dsk::Fp8Seg seg[2] = {{g.wqa, g.sqa, p.qa + (size_t)r0 * kQLora, kQLora},
                                 {g.wkv, g.skv, p.kvx + (size_t)r0 * kHead, kHead}};
     dsk::gemm_fp8_p(p.yq + (size_t)r0 * kDim, p.ys + (size_t)r0 * (kDim / 32), n, seg, 2, kDim, st);
+    if (ll) {
+      loop::lora_add_bf16(p.qa + (size_t)r0 * kQLora, p.y, ll->wq_a, loop_st.lora_mid, n, st);
+      loop::lora_add_bf16(p.kvx + (size_t)r0 * kHead, p.y, ll->wkv, loop_st.lora_mid, n, st);
+    }
     if (ncomp) {
       dsk::gemm_bf16_p(p.y, n, g.ckv, kHead, kDim, p.ckvf + (size_t)r0 * kHead, st);
       if (ncomp > 1) dsk::gemm_bf16_p(p.y, n, g.cgate, kHead, kDim, p.cscf + (size_t)r0 * kHead, st);
@@ -730,7 +736,7 @@ void Model::Impl::attention_p(int L, int a, int M, const std::vector<std::pair<i
   if (pr) prof_rec(p, Prefill::kPrKv, st);
   // queries: q_norm, act_quant, wq_b; the index layers' top-k
   static const bool rep_fp4 = getenv("DSGB10_PF_REPLAY_FP4") && atoi(getenv("DSGB10_PF_REPLAY_FP4")) != 0;
-  const bool use_rep_fp4 = rep_fp4 && p.dense_fp4 && L >= 20 && L < kLayers - 1 && w.wqb_4 && w.wob_4;
+  const bool use_rep_fp4 = !ll && rep_fp4 && p.dense_fp4 && L >= 20 && L < kLayers - 1 && w.wqb_4 && w.wob_4;
   attn::q_norm(U(p.qa), U(w.q_norm), U(p.qr), M, st);
   if (use_rep_fp4) {
     if (idx_src(L)) {
@@ -746,6 +752,7 @@ void Model::Impl::attention_p(int L, int a, int M, const std::vector<std::pair<i
     dsk::act_quant(p.qr, M, kQLora, p.qq, p.qs, st);
     const dsk::Fp8Seg qseg{w.wqb, w.sqb, p.q, kQ};
     dsk::gemm_fp8_p(p.qq, p.qs, M, &qseg, 1, kQLora, st);
+    if (ll) loop::lora_add_bf16(p.q, p.qr, ll->wq_b, loop_st.lora_mid, M, st);
     if (pr) prof_rec(p, Prefill::kPrIdx, st);
     if (idx_src(L)) index_p(L, a, M);
   }
@@ -763,7 +770,16 @@ void Model::Impl::attention_p(int L, int a, int M, const std::vector<std::pair<i
     CUDA_CHECK(cudaMemcpyAsync(snap_sc(sn.second, L), p.lin_sc + off * (kHead / 32), kSnapSc, cudaMemcpyDeviceToDevice, st));
   }
   if (pr) prof_rec(p, Prefill::kPrWoa, st);
-  if (use_rep_fp4) {
+  if (ll) {
+    dsk::gemm_woa_p(p.o, M, w.woa, w.soa, kOPart, kWoaK, kOGroupRows, loop_st.z_woa, nullptr, nullptr, st);
+    loop::grouped_woa_lora_add(loop_st.z_woa, p.o, ll->wo_a, loop_st.lora_mid, M, st);
+    dsk::act_quant(loop_st.z_woa, M, kOPart, p.oq, p.os, st);
+    const dsk::Fp8Seg wob_seg{w.wob, w.sob, p.part, kDim};
+    dsk::gemm_fp8_p(p.oq, p.os, M, &wob_seg, 1, kOPart, st);
+    loop::lora_add_bf16(p.part, loop_st.z_woa, ll->wo_b, loop_st.lora_mid, M, st);
+    comm::reduce_scatter_rows_bf16(ch, p.part, kDim, p.sub, kDim, Q, kDim, st, kRsBlocks);
+    if (n > 0) boundary_p(n, p.sub, p.x, p.a_post, p.a_comb, p.a_pre, p.mid, L, 1, p.pm, p.f_post, p.f_comb);
+  } else if (use_rep_fp4) {
     // Wave 8B: fused FP8 wo_a (FP4 epilogue) + 1x MXFP4 wo_b (already in VRAM) + BF16 reduce-scatter.
     // Reuses p.part as temporary o8q/o8s scratch (M*8448 <= 4*Q*10240 bytes, 0 extra VRAM).
     uint8_t* o8q = reinterpret_cast<uint8_t*>(p.part);
@@ -883,8 +899,13 @@ void Model::Impl::ffn_p(int L, int M) {
   if (route_dump_dir() && rank == 0) dump_routes(p, L, M, st);
 #endif
   if (pr) prof_rec(p, Prefill::kPrMoeUp, st);
+  const loop::LayerLoRA* ll = active_loop_lora(L);
+  if (ll) {
+    bf16* shout = dsk::moe_prefill_shout(p.moe_ws, M, kExperts);
+    loop_shared_expert(L, M, p.y, p.yq, p.ys, shout, *ll, true, Q, r0, n);
+  }
   dsk::MoePCfg mc;
-  mc.phases = dp_sh ? (1 | 4) : (1 | 2 | 4);
+  mc.phases = (dp_sh || ll) ? (1 | 4) : (1 | 2 | 4);
   mc.fp4_act = moe_fp4;
   dsk::moe_prefill(moe_fp4 ? p.yq4 : p.yq, moe_fp4 ? p.ys4 : p.ys, M, p.ridx, p.rwts, kExperts, w.moe, p.moe_ws,
                    p.ymoe, st, mc);
@@ -1023,12 +1044,49 @@ void Model::Impl::ced_replay(int P, const std::vector<std::pair<int, uint8_t*>>&
     i += cnt;
   }
   ops::iota(p.pos, s, M, st);
-  for (int L = 20; L < kLayers; ++L) {
-    NVTX_RANGE("rep L%02d", L);
-    // here x holds this rank's replay rows' layer-L input (DSpark's hidden-state hook, a = s, M = 128)
-    if (spec) spec_prefill_hidden(L, s, M, {});  // DSpark: main_hidden of the replay's rows
-    attention_p(L, s, M, snaps, s);
-    ffn_p(L, M);
+  if (loop_depth >= 2 && loop_st.loaded) {
+    const std::vector<std::pair<int, uint8_t*>> no_snaps;
+    loop_pass = 0;
+    for (int L = 20; L < loop_st.core_start; ++L) {
+      attention_p(L, s, M, snaps, s);
+      ffn_p(L, M);
+    }
+    if (p.n > 0) {
+      CUDA_CHECK(cudaMemcpyAsync(loop_st.anchor_x, p.x, (size_t)p.n * kHcDim * 2, cudaMemcpyDeviceToDevice, st));
+      CUDA_CHECK(cudaMemcpyAsync(loop_st.anchor_pm, p.pm, (size_t)p.n * kHc * 4, cudaMemcpyDeviceToDevice, st));
+    }
+    for (int pass = 0; pass < loop_depth; ++pass) {
+      loop_pass = pass;
+      if (pass > 0 && p.n > 0) {
+        if (pass == loop_depth - 1 && loop_st.cd_omega != 0.f)
+          CUDA_CHECK(cudaMemcpyAsync(loop_st.s_prev, p.x, (size_t)p.n * kHcDim * 2, cudaMemcpyDeviceToDevice, st));
+        loop::entry_apply(p.x, loop_st.anchor_x, p.x, loop_st.entry_for_pass(pass), loop_st, p.n, st);
+        CUDA_CHECK(cudaMemcpyAsync(p.pm, loop_st.anchor_pm, (size_t)p.n * kHc * 4, cudaMemcpyDeviceToDevice, st));
+        boundary_p(p.n, nullptr, p.x, nullptr, nullptr, p.pm, nullptr, loop_st.core_start, 0, p.a_pre, p.a_post, p.a_comb);
+      }
+      for (int L = loop_st.core_start; L < loop_st.core_end; ++L) {
+        attention_p(L, s, M, pass == 0 ? snaps : no_snaps, s);
+        ffn_p(L, M);
+      }
+    }
+    loop_pass = 0;
+    if (loop_st.cd_omega != 0.f && p.n > 0) {
+      loop::loop_cd(p.x, p.x, loop_st.s_prev, loop_st.cd_omega, p.n, st);
+      boundary_p(p.n, nullptr, p.x, nullptr, nullptr, p.pm, nullptr, loop_st.core_end, 0, p.a_pre, p.a_post, p.a_comb);
+    }
+    for (int L = loop_st.core_end; L < kLayers; ++L) {
+      if (spec) spec_prefill_hidden(L, s, M, {});
+      attention_p(L, s, M, snaps, s);
+      ffn_p(L, M);
+    }
+  } else {
+    loop_pass = 0;
+    for (int L = 20; L < kLayers; ++L) {
+      NVTX_RANGE("rep L%02d", L);
+      if (spec) spec_prefill_hidden(L, s, M, {});
+      attention_p(L, s, M, snaps, s);
+      ffn_p(L, M);
+    }
   }
 }
 
@@ -1084,20 +1142,62 @@ uint64_t Model::Impl::prefill(int a, int M, const Sampling* sp, int handle, cons
   g_dump_a = a;
 #endif
   if (p.prof) std::fill(p.prof_ms, p.prof_ms + Prefill::kPrCount, 0.0);
-  for (int L = 0; L < (ced ? 20 : kLayers); ++L) {
-    NVTX_RANGE("%s L%02d", ced ? "enc" : "ex", L);
-    bool fresh = L == 0;
-    if (engram_layer(L) && store) {
-      engram_apply_p(L, M, set);
-      fresh = true;
+  if (!ced && loop_depth >= 2 && loop_st.loaded) {
+    const std::vector<std::pair<int, uint8_t*>> no_snaps;
+    loop_pass = 0;
+    for (int L = 0; L < loop_st.core_start; ++L) {
+      bool fresh = L == 0;
+      if (engram_layer(L) && store) { engram_apply_p(L, M, set); fresh = true; }
+      if (fresh && p.n > 0)
+        boundary_p(p.n, nullptr, p.x, nullptr, nullptr, p.pm, nullptr, L, 0, p.a_pre, p.a_post, p.a_comb);
+      attention_p(L, a, M, snaps);
+      ffn_p(L, M);
     }
-    if (fresh && p.n > 0)
-      boundary_p(p.n, nullptr, p.x, nullptr, nullptr, p.pm, nullptr, L, 0, p.a_pre, p.a_post, p.a_comb);
-    if (spec) spec_prefill_hidden(L, a, M, snap_pos);  // DSpark: main_hidden of the rows its windows take
-    if (!ced && L >= 37 && !feat_dir().empty()) feat_hidden(p, L, st);  // drafter2: feature dump
-    attention_p(L, a, M, snaps);
-    if ((opt.wave_probe >> L & 1) && a == opt.wave_probe_at) wave_probe(L, a, M);
-    ffn_p(L, M);
+    if (p.n > 0) {
+      CUDA_CHECK(cudaMemcpyAsync(loop_st.anchor_x, p.x, (size_t)p.n * kHcDim * 2, cudaMemcpyDeviceToDevice, st));
+      CUDA_CHECK(cudaMemcpyAsync(loop_st.anchor_pm, p.pm, (size_t)p.n * kHc * 4, cudaMemcpyDeviceToDevice, st));
+    }
+    for (int pass = 0; pass < loop_depth; ++pass) {
+      loop_pass = pass;
+      if (pass > 0 && p.n > 0) {
+        if (pass == loop_depth - 1 && loop_st.cd_omega != 0.f)
+          CUDA_CHECK(cudaMemcpyAsync(loop_st.s_prev, p.x, (size_t)p.n * kHcDim * 2, cudaMemcpyDeviceToDevice, st));
+        loop::entry_apply(p.x, loop_st.anchor_x, p.x, loop_st.entry_for_pass(pass), loop_st, p.n, st);
+        CUDA_CHECK(cudaMemcpyAsync(p.pm, loop_st.anchor_pm, (size_t)p.n * kHc * 4, cudaMemcpyDeviceToDevice, st));
+        boundary_p(p.n, nullptr, p.x, nullptr, nullptr, p.pm, nullptr, loop_st.core_start, 0, p.a_pre, p.a_post, p.a_comb);
+      }
+      for (int L = loop_st.core_start; L < loop_st.core_end; ++L) {
+        attention_p(L, a, M, pass == 0 ? snaps : no_snaps);
+        ffn_p(L, M);
+      }
+    }
+    loop_pass = 0;
+    if (loop_st.cd_omega != 0.f && p.n > 0) {
+      loop::loop_cd(p.x, p.x, loop_st.s_prev, loop_st.cd_omega, p.n, st);
+      boundary_p(p.n, nullptr, p.x, nullptr, nullptr, p.pm, nullptr, loop_st.core_end, 0, p.a_pre, p.a_post, p.a_comb);
+    }
+    for (int L = loop_st.core_end; L < kLayers; ++L) {
+      if (spec) spec_prefill_hidden(L, a, M, snap_pos);
+      attention_p(L, a, M, snaps);
+      ffn_p(L, M);
+    }
+  } else {
+    loop_pass = 0;
+    for (int L = 0; L < (ced ? 20 : kLayers); ++L) {
+      NVTX_RANGE("%s L%02d", ced ? "enc" : "ex", L);
+      bool fresh = L == 0;
+      if (engram_layer(L) && store) {
+        engram_apply_p(L, M, set);
+        fresh = true;
+      }
+      if (fresh && p.n > 0)
+        boundary_p(p.n, nullptr, p.x, nullptr, nullptr, p.pm, nullptr, L, 0, p.a_pre, p.a_post, p.a_comb);
+      if (spec) spec_prefill_hidden(L, a, M, snap_pos);
+      if (!ced && L >= 37 && !feat_dir().empty()) feat_hidden(p, L, st);
+      attention_p(L, a, M, snaps);
+      if ((opt.wave_probe >> L & 1) && a == opt.wave_probe_at) wave_probe(L, a, M);
+      ffn_p(L, M);
+    }
   }
   p.e_pos0[set] = -1;  // used
   if (p.prof && M >= 1024) {

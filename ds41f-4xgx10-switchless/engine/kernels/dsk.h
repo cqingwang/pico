@@ -362,6 +362,7 @@ void gemm_fp8w_f32_p(const __nv_bfloat16* x, int M, const uint8_t* W, const uint
 // pick's output rounded to bf16, then per row summed in expert-id order in fp32, shared expert last.
 // ws: moe_prefill_workspace_bytes(M, E) bytes (no initialisation needed).
 size_t moe_prefill_workspace_bytes(int M, int E);
+__nv_bfloat16* moe_prefill_shout(void* ws, int M, int E);
 // Benchmark hook: tile-configuration variants of the prefill kernels (0 = the defaults; down: 1 =
 // separate combine kernel, 2 = combine fused into the down kernel, 0 = by size; l2: the MoE's L2
 // eviction priorities as bits, see MoePArgs::l2 in prefill.cu, -1 = the default).

@@ -178,7 +178,7 @@ for r in 0 1 2 3; do
 done
 ln -sfn "$hashmap" "$ENGRAM_ROOT/engram_hashmap.bin"
 
-install -m 0644 "$ROOT/cfmlp_wave3.bin" "$RUNTIME_ASSETS/assets/cfmlp_wave3.bin"
+install -m 0644 "$ROOT/cfmlp_wave12.bin" "$RUNTIME_ASSETS/assets/cfmlp_wave12.bin"
 install -m 0644 "$SRC/tools/stack4/cfmlp_cml.bin" "$RUNTIME_ASSETS/assets/cfmlp_cml.bin"
 install -m 0644 "$ASSET_ROOT/checkpoint-view/LINKS.tsv" "$ASSET_ROOT/LINKS.tsv"
 

@@ -1,6 +1,7 @@
 // The runner's own small kernels: the glue between engine/kernels, engine/attn and engine/comm
 // (embedding, unpacking all-gathers, Engram's gate, the head's local argmax).
 #pragma once
+#include <cmath>
 #include <cstdint>
 #include <cuda_bf16.h>
 #include <cuda_runtime.h>
@@ -11,6 +12,25 @@
 namespace model::ops {
 
 using bf16 = __nv_bfloat16;
+
+#ifdef __CUDACC__
+// Single source of truth for deterministic Gumbel(0,1) noise shared by k_sample and certified head (DSGB10_CERT=2).
+__host__ __device__ __forceinline__ uint64_t mix64(uint64_t x) {
+  x ^= x >> 31;
+  x *= 0xBF58476D1CE4E5B9ull;
+  x ^= x >> 29;
+  x *= 0x94D049BB133111EBull;
+  x ^= x >> 32;
+  return x;
+}
+// Strict open (0, 1) uniform in IEEE-754 float32 (23-bit mantissa: 8388607.0f + 0.5f is exact, never rounds to 1.0f).
+__host__ __device__ __forceinline__ float unit_f32(uint64_t h) { return ((float)(h >> 41) + 0.5f) * (1.0f / 8388608.0f); }
+// Exact finite Gumbel(0,1) noise using -log(-log1p(-v)) with 32-bit upper-tail resolution (never +inf / -inf / NaN).
+__host__ __device__ __forceinline__ float gumbel_noise(uint64_t h) {
+  const float v = fminf(((float)(h >> 32) + 0.5f) * (1.0f / 4294967296.0f), 0.99999994f);
+  return -logf(-log1pf(-v));
+}
+#endif
 
 // What the host decides for a step, written to pinned memory before the launch (a ring of kInSlots,
 // so the next step can be queued while one runs); step_in copies the next slot to device memory first

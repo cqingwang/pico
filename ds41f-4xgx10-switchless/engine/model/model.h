@@ -387,6 +387,10 @@ class Model {
   // wait(n) returned, until step n + 4 runs); null: off or not this rank
   const uint16_t* mh_dump(uint64_t n) const;
 
+  // Opt-in recurrent-depth looping (R5-A@300; default depth = 1, zero overhead).
+  void set_loop_depth(int d);
+  bool loop_loaded() const;
+
   int rank() const;
   cudaStream_t stream() const;
 

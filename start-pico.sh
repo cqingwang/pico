@@ -28,7 +28,7 @@ need() { [ -n "${!1:-}" ] || die "managed env lacks $1"; }
 for key in USE_HAIRPIN DSGB10_RING_DIRECT DSGB10_RING_RSBAL \
            PICO_ASSET_ROOT MODEL_DIR PICO_WEIGHTS_PATTERN RUNTIME_ENGRAM_DIR \
            PICO_STATE_DIR PICO_LOGS_DIR API_KEY_FILE HEAD_MANAGEMENT_IP MODEL_ID \
-           API_KEY PICO_BUILD_ID PICO_BUILD_MANIFEST \
+           API_KEY CONFIG_FILE PICO_BUILD_ID PICO_BUILD_MANIFEST \
            PICO_BIN_SHA256 PICO_FRONT_SHA256 PICO_BUILD_MANIFEST_SHA256 \
            PICO_MANIFEST_SHA256 WORKER_SSH_TARGETS DSGB10_BIN DSGB10_FRONT_BIN \
            CF_MLP_FILE CF_MLP_LOSSLESS_FILE PICO_MIN_SESSION_STORE_GIB \
@@ -106,7 +106,7 @@ if ss -ltn '( sport = :'"${LISTEN_PORT:-8888}"' )' 2>/dev/null | tail -n +2 | gr
 fi
 
 python3 "$PARENT_ROOT/program.py" render-pico-fleet \
-  --config /opt/spark/config.yaml --target pico --model "$MODEL_ID" \
+  --config "$CONFIG_FILE" --target pico --model "$MODEL_ID" \
   --output "$PICO_STATE_DIR/fleet.conf"
 
 for name in dsgb10_rank dsfront; do

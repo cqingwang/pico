@@ -2463,6 +2463,7 @@ void prefill_tune_poll() {
 }
 
 size_t moe_prefill_workspace_bytes(int M, int E) { return carve(nullptr, M, E).bytes; }
+__nv_bfloat16* moe_prefill_shout(void* ws, int M, int E) { return carve(ws, M, E).shout; }
 
 bool moe_prefill_fuses(int M) {
   const size_t P = (size_t)M * kTopK;

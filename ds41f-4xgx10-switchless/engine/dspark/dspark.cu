@@ -35,11 +35,12 @@ __device__ int g_nd1 = kDraftModel, g_ndb = kDraftModel;
 __global__ void nd_set_kernel(int a, int b) { g_nd1 = a, g_ndb = b; }
 __global__ void nd_get_kernel(int* o) { o[0] = g_nd1, o[1] = g_ndb; }
 __global__ void nd_set1_kernel(int a) { g_nd1 = a; }  // DSGB10_DRAFT_DYN: first in each body of the step's draft switch
-int nd_env(const char* name) {
+__global__ void nd_setb_kernel(int b) { g_ndb = b; }  // Wave 12 DSGB10_DRAFT_WIDE_ND: per-S batch draft rows
+int nd_env(const char* name, int lo = kDraftModel) {
   const char* e = getenv(name);
   if (!e || !*e) return kDraftModel;
   const int v = atoi(e);
-  if (v < kDraftModel || v > kDraft) die("%s=%s: %d..%d", name, e, kDraftModel, kDraft);
+  if (v < lo || v > kDraft) die("%s=%s: %d..%d", name, e, lo, kDraft);
   return v;
 }
 
@@ -60,8 +61,8 @@ __device__ __forceinline__ uint64_t nz_mix64(uint64_t x) {
 __device__ __forceinline__ float nz_gumbel(uint64_t seed, int pos, int id) {
   const uint64_t base = nz_mix64(seed) ^ ((uint64_t)(uint32_t)pos * 0x9E3779B97F4A7C15ull);
   const uint64_t h = nz_mix64(base + (uint64_t)id * 0xD1B54A32D192ED03ull);
-  const float u = ((float)(h >> 40) + 0.5f) * (1.0f / 16777216.0f);
-  return -logf(-logf(u));
+  const float v = fminf(((float)(h >> 32) + 0.5f) * (1.0f / 4294967296.0f), 0.99999994f);
+  return -logf(-log1pf(-v));
 }
 
 // ---- kernels ------------------------------------------------------------------------------------------------
@@ -829,7 +830,7 @@ int draft_rows() {
   return v;
 }
 int draft_rows_batch() {
-  static const int v = nd_env("DSGB10_DRAFT_MAXB");
+  static const int v = nd_env("DSGB10_DRAFT_MAXB", 1);
   return v;
 }
 
@@ -1569,7 +1570,8 @@ void Draft::draft_batch(const BatchPass& p, cudaStream_t s) {
   if (p.n < 1 || p.n > kWideEnts || !p.ent || !p.tok || p.tok_stride < 1 || !p.slot)
     die("dspark::Draft: draft_batch of %d entries (1..%d, with tokens and a slot table)", p.n, kWideEnts);
   if (p.n > batch_ents()) return draft_batch_wide(p, s);
-  const int ndb = draft_rows_batch();
+  const int ndb = (p.nd > 0 && p.nd <= draft_rows_batch()) ? p.nd : draft_rows_batch();
+  if (p.nd > 0) nd_setb_kernel<<<1, 1, 0, s>>>(ndb);
   const int R = ndb * p.n;
   // draft()'s configs: the same k order, split-K slices and folds per output
   dsk::GemvCfg c8k{1, 1, 8}, cqb{2, 1, 8}, cob{2, 1, 16}, cw{1, 4, 4}, cg{1, 1, 8};
@@ -1628,14 +1630,14 @@ void Draft::draft_batch(const BatchPass& p, cudaStream_t s) {
     comm_->all_reduce(b.bymoe, true, b.bsub, (size_t)R * kDim, s);  // COLLECTIVE: all-reduce of the MoE's partial
     attn::hc_post(b.bsub, b.bxb, b.bpost, b.bcomb, R, b.bxa, s, true);
   }
-  draft_batch_head(p, R, s);
+  draft_batch_head(p, R, ndb, s);
 }
 
 // The head of a pass (either kind): hc_pre with the last pre-mix, norm, the vocab slice; each entry's Markov chain;
 // the confidence head.
-void Draft::draft_batch_head(const BatchPass& p, int R, cudaStream_t s) {
+void Draft::draft_batch_head(const BatchPass& p, int R, int ndb, cudaStream_t s) {
   Buf& b = *b_;
-  const int ndb = draft_rows_batch(), brows = batch_rows();
+  const int brows = batch_rows();
   dsk::GemvCfg ch{2, 1, 16}, ch8{2, 1, 8};
   attn::hc_pre(b.bxa, b.bpre, R, w_.norm, b.bhxn, b.bhx, s, true);
   // Wave 10A: use 88 MB MXFP4 w_.head4 via gemv_fp4w_f32 for R<=16 (c=1..3, single-call +17% at c=2) or
@@ -1697,7 +1699,9 @@ void Draft::draft_batch_head(const BatchPass& p, int R, cudaStream_t s) {
 // tokens of a spec decode cannot (the target verifies every one).
 void Draft::draft_batch_wide(const BatchPass& p, cudaStream_t s) {
   Buf& b = *b_;
-  const int ndb = draft_rows_batch(), brows = batch_rows();
+  const int ndb = (p.nd > 0 && p.nd <= draft_rows_batch()) ? p.nd : draft_rows_batch();
+  const int brows = batch_rows();
+  if (p.nd > 0) nd_setb_kernel<<<1, 1, 0, s>>>(ndb);
   const int R = ndb * p.n;
   dsk::GemvCfg c8k{1, 1, 8}, cqb{2, 1, 8}, cob{2, 1, 16}, cw{1, 4, 4}, cg{1, 1, 8};
   c8k.tiled = cqb.tiled = cob.tiled = true;
@@ -1780,13 +1784,15 @@ void Draft::draft_batch_wide(const BatchPass& p, cudaStream_t s) {
     }
     launch(router3_kernel<true>, dim3(p.n), dim3(32 * ndb), 0, s, true, (const float*)b.blg, w.gate_bias, b.bidx,
            b.bwts, true);
-    static const int wide_moe_bm = [] {
+    static const int wide_moe_bm_cfg = [] {
       const char* e = std::getenv("DSGB10_WIDE_MOE_BM");
-      int v = e ? std::atoi(e) : 64;
-      return (v == 16 || v == 32) ? v : 64;
+      if (!e || !*e) return 64;
+      if (std::strcmp(e, "auto") == 0) return -1;
+      int v = std::atoi(e);
+      return (v == 16 || v == 32 || v == -1) ? v : 64;
     }();
     dsk::MoePCfg dsh;
-    dsh.tile_rows = wide_moe_bm;
+    dsh.tile_rows = wide_moe_bm_cfg < 0 ? (R <= 192 ? 16 : R <= 320 ? 32 : 64) : wide_moe_bm_cfg;
     if (w.moe.sh_w1_4 && w.moe.sh_w3_4 && w.moe.sh_w2_4) {
       uint8_t* s4q = reinterpret_cast<uint8_t*>(b.bqb);  // free during FFN: [kWideRows][8192] bf16 >= R * 2720 B
       uint8_t* s4s = s4q + (((size_t)R * (kDim / 2) + 255) & ~(size_t)255);
@@ -1798,7 +1804,7 @@ void Draft::draft_batch_wide(const BatchPass& p, cudaStream_t s) {
     comm_->all_reduce(b.bymoe, true, b.bsub, (size_t)R * kDim, s);  // COLLECTIVE: all-reduce of the MoE's partial
     attn::hc_post(b.bsub, b.bxb, b.bpost, b.bcomb, R, b.bxa, s, true);
   }
-  draft_batch_head(p, R, s);
+  draft_batch_head(p, R, ndb, s);
 }
 
 // ---- EXPERIMENT, bench only: the probe --------------------------------------------------------------------------

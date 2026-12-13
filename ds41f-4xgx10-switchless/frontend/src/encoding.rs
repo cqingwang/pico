@@ -1158,30 +1158,88 @@ pub fn parse_message_from_completion_text(text: &str, mode: ThinkingMode, enc: E
 
 // ------------------------------------------------------------------ streaming parser
 
-/// Lenient tool name matcher for live `StreamParser`: allows optional whitespace after `">` (including 0-arg calls without `\n`).
+fn is_valid_tool_ident(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 128 && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':' | '/'))
+}
+
+/// Lenient tool name matcher for live `StreamParser`: allows optional whitespace after `">`,
+/// duplicated `invoke` prefixes (`<｜DSML｜ invoke｜DSML｜ invoke name=...>`), missing closing quote
+/// (`name="run_command>`), or trailing hallucinated attrs after a valid tool identifier.
 fn match_tool_name_lenient(s: &str) -> Option<String> {
     if let Some(n) = match_tool_name(s) {
         return Some(n);
     }
-    let t = s.trim_start_matches(py_isspace);
+    let mut t = s.trim_start_matches(py_isspace);
+    // Recover stuttered invoke prefixes like `｜DSML｜ invoke name="..."` or `<｜DSML｜ invoke name="...">`
+    for _ in 0..3 {
+        if let Some(r) = t.strip_prefix(CALL_START) {
+            t = r.trim_start_matches(py_isspace);
+        } else if let Some(r) = t.strip_prefix("｜DSML｜ invoke") {
+            t = r.trim_start_matches(py_isspace);
+        } else if let Some(r) = t.strip_prefix("invoke") {
+            if r.starts_with(py_isspace) {
+                t = r.trim_start_matches(py_isspace);
+            } else {
+                break;
+            }
+        } else {
+            break;
+        }
+    }
     let rest = t.strip_prefix("name=\"")?;
     let mut from = 0;
     while let Some(p) = rest[from..].find("\">") {
         let end = from + p + 2;
         if rest[end..].chars().all(py_isspace) {
-            return Some(rest[..from + p].to_string());
+            let cand = &rest[..from + p];
+            if !cand.is_empty() && !cand.contains('<') {
+                if !cand.contains(char::is_whitespace) {
+                    return Some(cand.to_string());
+                }
+                // Recover trailing junk attr inside broken quote like `run_command type here="tool`
+                if let Some((head, tail)) = cand.split_once(char::is_whitespace) {
+                    if tail.contains('=') && is_valid_tool_ident(head) {
+                        return Some(head.to_string());
+                    }
+                }
+                return Some(cand.to_string());
+            }
         }
         from += p + 1;
+    }
+    // Recover dropped closing quote before `>` (e.g. `name="run_command>\n`)
+    if let Some(gt) = rest.find('>') {
+        if rest[gt + 1..].chars().all(py_isspace) {
+            let raw = rest[..gt].trim().trim_end_matches('"').trim();
+            if is_valid_tool_ident(raw) {
+                return Some(raw.to_string());
+            }
+            if let Some((head, tail)) = raw.split_once(char::is_whitespace) {
+                if tail.contains('=') && is_valid_tool_ident(head) {
+                    return Some(head.to_string());
+                }
+            }
+        }
     }
     None
 }
 
-/// Lenient parameter matcher for live `StreamParser`: tolerates extra whitespace around attributes and optional `string="..."`.
+/// Lenient parameter matcher for live `StreamParser`: tolerates extra whitespace around attributes,
+/// duplicated `<｜DSML｜ parameter` prefixes, and optional `string="..."`.
 fn match_param_lenient(s: &str) -> Option<(String, String, String)> {
     if let Some(p) = match_param(s) {
         return Some(p);
     }
-    let t = s.trim_start_matches(py_isspace);
+    let mut t = s.trim_start_matches(py_isspace);
+    for _ in 0..3 {
+        if let Some(r) = t.strip_prefix(PARAM_START) {
+            t = r.trim_start_matches(py_isspace);
+        } else if let Some(r) = t.strip_prefix("｜DSML｜ parameter") {
+            t = r.trim_start_matches(py_isspace);
+        } else {
+            break;
+        }
+    }
     let rest = t.strip_prefix("name=\"")?;
     let name_end = rest.find('"')?;
     let pname = rest[..name_end].to_string();
@@ -1206,6 +1264,22 @@ fn gap_is_gt_ws(gap: &str) -> bool {
     matches!(chars.next(), Some('>')) && chars.all(py_isspace)
 }
 
+/// Like `gap_is_gt_ws`, but also tolerates a stuttered opening tag word before `>`
+/// (e.g. `<｜DSML｜ calls calls>\n` -> gap `" calls>\n"`).
+fn gap_is_tag_close_ws(gap: &str) -> bool {
+    if gap_is_gt_ws(gap) {
+        return true;
+    }
+    let Some(gt) = gap.find('>') else {
+        return false;
+    };
+    let pre = &gap[..gt];
+    let post = &gap[gt + 1..];
+    pre.len() <= 32
+        && pre.chars().all(|c| c.is_ascii_alphabetic() || c == '_' || c == ' ')
+        && post.chars().all(py_isspace)
+}
+
 /// While waiting for the next stop tag, true as long as `gap` can still become `>` + whitespace + one of `stops`.
 fn gap_can_be_gt_ws(gap: &str, stops: &[&str]) -> bool {
     if gap.is_empty() {
@@ -1216,6 +1290,23 @@ fn gap_can_be_gt_ws(gap: &str, stops: &[&str]) -> bool {
     };
     let tail = rest.trim_start_matches(py_isspace);
     tail.is_empty() || stops.iter().any(|s| s.starts_with(tail) || tail.starts_with(s))
+}
+
+/// Streaming prefix check matching `gap_is_tag_close_ws`.
+fn gap_can_be_tag_close_ws(gap: &str, stops: &[&str]) -> bool {
+    if gap_can_be_gt_ws(gap, stops) {
+        return true;
+    }
+    if let Some(gt) = gap.find('>') {
+        let pre = &gap[..gt];
+        if pre.len() > 32 || !pre.chars().all(|c| c.is_ascii_alphabetic() || c == '_' || c == ' ') {
+            return false;
+        }
+        let tail = gap[gt + 1..].trim_start_matches(py_isspace);
+        tail.is_empty() || stops.iter().any(|s| s.starts_with(tail) || tail.starts_with(s))
+    } else {
+        gap.len() <= 32 && gap.chars().all(|c| c.is_ascii_alphabetic() || c == '_' || c == ' ')
+    }
 }
 
 /// Optional assistant prefill injected by `tool_choice` (`"required"` or named function in Chat mode).
@@ -1340,6 +1431,10 @@ impl StreamParser {
 
     pub fn tool_calls_seen(&self) -> usize {
         self.calls
+    }
+
+    pub fn in_reasoning(&self) -> bool {
+        self.phase == Phase::Reasoning
     }
 
     pub fn push(&mut self, text: &str, out: &mut Vec<Delta>) {
@@ -1543,7 +1638,7 @@ impl StreamParser {
                     let stops = [CALL_START, CALLS_END, CALLS_END_ALT];
                     match self.find_stop(&stops) {
                         Some((p, s)) => {
-                            if !gap_is_gt_ws(&self.buf[self.pos..p]) {
+                            if !gap_is_tag_close_ws(&self.buf[self.pos..p]) {
                                 self.fail(out);
                                 continue;
                             }
@@ -1558,7 +1653,7 @@ impl StreamParser {
                             }
                         }
                         None => {
-                            if !gap_can_be_gt_ws(&self.buf[self.pos..], &stops) {
+                            if !gap_can_be_tag_close_ws(&self.buf[self.pos..], &stops) {
                                 self.fail(out);
                                 continue;
                             }
@@ -1566,8 +1661,15 @@ impl StreamParser {
                         }
                     }
                 }
-                Phase::Name => match self.find_stop(&[PARAM_START, CALL_END]) {
+                Phase::Name => match self.find_stop(&[PARAM_START, CALL_END, CALL_START]) {
                     Some((p, s)) => {
+                        if s == CALL_START {
+                            // Aborted/stuttered invoke header (e.g. `<｜DSML｜ invoke name calls>\n<｜DSML｜ invoke name="run_command">`):
+                            // resync cleanly onto the fresh invoke header.
+                            self.pos = p + s.len();
+                            self.scan = self.pos;
+                            continue;
+                        }
                         let Some(name) = match_tool_name_lenient(&self.buf[self.pos..p]) else {
                             self.fail(out);
                             continue;
@@ -1585,8 +1687,20 @@ impl StreamParser {
                     }
                     None => return,
                 },
-                Phase::Param => match self.find_stop(&[PARAM_END]) {
+                Phase::Param => match self.find_stop(&[PARAM_END, CALL_END]) {
                     Some((p, s)) => {
+                        if s == CALL_END {
+                            // Stray malformed self-closing trailing parameter right before `</｜DSML｜ invoke>`:
+                            // if we already collected valid arguments for this call, preserve the call!
+                            if !self.args.is_empty() {
+                                self.emit_call(out);
+                                self.consume(p + s.len());
+                                self.phase = Phase::ExpectCall;
+                                continue;
+                            }
+                            self.fail(out);
+                            continue;
+                        }
                         let Some((pname, flag, value)) = match_param_lenient(&self.buf[self.pos..p]) else {
                             self.fail(out);
                             continue;
@@ -1795,5 +1909,89 @@ mod tests {
         }
         p2.finish(&mut out2);
         assert_eq!(out2, vec![Delta::ToolCall(0, "get_stock_price".into(), "{\"ticker\": \"AAPL\"}".into())]);
+    }
+
+    #[test]
+    fn stream_parser_recovers_malformed_dsml_stutters() {
+        let cases = [
+            // 1. Stuttered calls tag
+            "Ok.</think>\n\n<｜DSML｜ calls calls>\n<｜DSML｜ invoke name=\"run_command\">\n<｜DSML｜ parameter name=\"cmd\" string=\"true\">ls -la</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls><｜end▁of▁sentence｜>",
+            // 2. Dropped closing quote in invoke name
+            "Ok.</think>\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"run_command>\n<｜DSML｜ parameter name=\"cmd\" string=\"true\">ls -la</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls><｜end▁of▁sentence｜>",
+            // 3. Duplicated parameter tag prefix
+            "Ok.</think>\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"run_command\">\n<｜DSML｜ parameter<｜DSML｜ parameter name=\"cmd\" string=\"true\">ls -la</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls><｜end▁of▁sentence｜>",
+            // 4. Aborted invoke header followed by clean invoke
+            "Ok.</think>\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name calls>\n<｜DSML｜ invoke name=\"run_command\">\n<｜DSML｜ parameter name=\"cmd\" string=\"true\">ls -la</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls><｜end▁of▁sentence｜>",
+            // 5. Duplicated invoke prefix
+            "Ok.</think>\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke｜DSML｜ invoke name=\"run_command\">\n<｜DSML｜ parameter name=\"cmd\" string=\"true\">ls -la</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls><｜end▁of▁sentence｜>",
+            // 6. Valid param followed by stray malformed self-closing trailing parameter
+            "Ok.</think>\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"run_command\">\n<｜DSML｜ parameter name=\"cmd\" string=\"true\">ls -la</｜DSML｜ parameter>\n<｜DSML｜ parameter namerosset=\"true\" cwd=\".\" />\n</｜DSML｜ invoke>\n</｜DSML｜ calls><｜end▁of▁sentence｜>",
+        ];
+        for (idx, text) in cases.iter().enumerate() {
+            let mut p = StreamParser::new(ThinkingMode::Thinking);
+            let mut out = Vec::new();
+            for ch in text.chars().collect::<Vec<_>>().chunks(3) {
+                p.push(&ch.iter().collect::<String>(), &mut out);
+            }
+            p.finish(&mut out);
+            let calls: Vec<(String, String)> = out.iter().filter_map(|d| match d {
+                Delta::ToolCall(_, n, a) => Some((n.clone(), a.clone())),
+                _ => None,
+            }).collect();
+            assert_eq!(calls, vec![("run_command".into(), "{\"cmd\": \"ls -la\"}".into())], "case {idx} failed: {out:?}");
+        }
+    }
+
+    #[test]
+    fn stream_parser_chunk_invariance_fuzz() {
+        // Property test: StreamParser must yield identical (reasoning, content, tool_calls) regardless
+        // of how UTF-8 character boundaries are chunked, and must NEVER leak raw DSML tags into prose/reasoning.
+        let corpus = [
+            "Step 1: check weather.</think>\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"get_weather\">\n<｜DSML｜ parameter name=\"city\" string=\"true\">Tokyo</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n<｜DSML｜ invoke name=\"get_weather\">\n<｜DSML｜ parameter name=\"city\" string=\"true\">Paris</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls><｜end▁of▁sentence｜>",
+            "Ok.</think>\n\n<｜DSML｜ calls calls>\n<｜DSML｜ invoke name=\"run_command\">\n<｜DSML｜ parameter<｜DSML｜ parameter name=\"cmd\" string=\"true\">ls -la</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls><｜end▁of▁sentence｜>",
+            "Reasoning with unicode: 日本語 🚀 α+β=γ.</think>\n\nFinal answer with <html> & quotes \"ok\".<｜end▁of▁sentence｜>",
+            "Hit thinking reserve wrap-up.</think>\n\nThe answer is 42.<｜end▁of▁sentence｜>",
+        ];
+        let run = |text: &str, lens: &[usize]| -> (String, String, Vec<(String, String)>) {
+            let chars: Vec<char> = text.chars().collect();
+            let mut p = StreamParser::new(ThinkingMode::Thinking);
+            let mut out = Vec::new();
+            let mut idx = 0;
+            let mut li = 0;
+            while idx < chars.len() {
+                let step = lens[li % lens.len()].max(1);
+                let end = (idx + step).min(chars.len());
+                p.push(&chars[idx..end].iter().collect::<String>(), &mut out);
+                idx = end;
+                li += 1;
+            }
+            p.finish(&mut out);
+            let (mut r, mut c, mut calls) = (String::new(), String::new(), Vec::new());
+            for d in out {
+                match d {
+                    Delta::Reasoning(s) => r.push_str(&s),
+                    Delta::Content(s) => c.push_str(&s),
+                    Delta::ToolCall(_, n, a) => calls.push((n, a)),
+                }
+            }
+            (r, c, calls)
+        };
+        for (ci, text) in corpus.iter().enumerate() {
+            let ref_out = run(text, &[text.len()]);
+            assert!(!ref_out.0.contains("DSML") && !ref_out.1.contains("DSML"), "DSML leak in corpus {ci}");
+            for &k in &[1usize, 2, 3, 4, 5, 7, 11, 19] {
+                assert_eq!(run(text, &[k]), ref_out, "chunk size {k} mismatch on corpus {ci}");
+            }
+            // Deterministic pseudo-random chunk sizes (xorshift64)
+            let mut st: u64 = 0x20261205u64 ^ (ci as u64);
+            for trial in 0..32 {
+                let mut lens = Vec::with_capacity(16);
+                for _ in 0..16 {
+                    st ^= st << 13; st ^= st >> 7; st ^= st << 17;
+                    lens.push((st as usize % 9) + 1);
+                }
+                assert_eq!(run(text, &lens), ref_out, "random chunking trial {trial} mismatch on corpus {ci}");
+            }
+        }
     }
 }

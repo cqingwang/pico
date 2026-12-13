@@ -302,8 +302,9 @@ Model::Impl::Impl(int r, const Options& op) : rank(r), opt(op) {
     std::printf("model: rank 0: DSGB10_WIDE_FP4=%d (wqb=%d wob=%d gate=%d sh=%d woa4=%d)\n", wide_fp4,
                 (wide_fp4 & 1) != 0, (wide_fp4 & 2) != 0, (wide_fp4 & 4) != 0, (wide_fp4 & 8) != 0,
                 (wide_fp4 & 16) != 0);
-  if ((dec_fp4 & 4) || (wide_fp4 & (2 | 16))) {
-    const size_t o8r = (wide_fp4 & (2 | 16)) ? (size_t)R : (size_t)kDecodeRows;
+  const bool wide_woa_fp8_init = getenv("DSGB10_WIDE_WOA_FP8") && atoi(getenv("DSGB10_WIDE_WOA_FP8")) != 0;
+  if ((dec_fp4 & 4) || (wide_fp4 & (2 | 16)) || wide_woa_fp8_init) {
+    const size_t o8r = ((wide_fp4 & (2 | 16)) || wide_woa_fp8_init) ? (size_t)R : (size_t)kDecodeRows;
     o8q = dalloc<uint8_t>(o8r * kQ);
     o8s = dalloc<uint8_t>(o8r * (kQ / 32));
   }
@@ -359,6 +360,11 @@ Model::Impl::Impl(int r, const Options& op) : rank(r), opt(op) {
 }
 
 Model::Impl::~Impl() {
+  loop::free_state(loop_st);
+  for (int i = 0; i < loop::kCoreLayers; ++i) {
+    if (loop_ring_kv0[i]) cudaFree(loop_ring_kv0[i]);
+    if (loop_ring_sc0[i]) cudaFree(loop_ring_sc0[i]);
+  }
   for (auto& g : graphs) cudaGraphExecDestroy(g.second);
   for (auto& e : ev_pipe) if (e) cudaEventDestroy(e);
   cudaStreamDestroy(sa);
@@ -590,6 +596,19 @@ void Model::Impl::bind(dsw::WeightFile& wf, comm::Ring& ring) {
   if (opt.n_layers > opt.first_layer)
     std::printf("moe: the experts' scale codes, %.1f MiB: %.2f %% of their 32-scale groups coded\n", code_bytes / 1048576.0,
                 100 * code_share / (opt.n_layers - opt.first_layer));
+  if (const char* ld = getenv("DSGB10_LOOP_ADAPTER")) {
+    if (*ld && loop::load(loop_st, ld, rank, kRanks)) {
+      loop::ensure_scratch(loop_st, 8192 + 16);
+      for (int i = 0; i < loop::kCoreLayers; ++i) {
+        loop_ring_kv0[i] = dalloc<uint8_t>(nunits * kRingKvBytes);
+        loop_ring_sc0[i] = dalloc<uint8_t>(nunits * kRingScBytes);
+        CUDA_CHECK(cudaMemset(loop_ring_kv0[i], 0, nunits * kRingKvBytes));
+        CUDA_CHECK(cudaMemset(loop_ring_sc0[i], 0, nunits * kRingScBytes));
+        loop_ring_kv[i] = loop_ring_kv0[i] + cur_unit * kRingKvBytes;
+        loop_ring_sc[i] = loop_ring_sc0[i] + cur_unit * kRingScBytes;
+      }
+    }
+  }
   bound = true;
 }
 
@@ -625,12 +644,17 @@ void Model::Impl::use_slot(int s) {
   if (u != cur_unit) hist.swap(hists[cur_unit]), hist.swap(hists[u]);  // Engram's history: slot s's
   cur_slot = s, cur_unit = u;
   for (int L = 0; L < kLayers; ++L) ring_kv[L] = ring_kv0[L] + u * kRingKvBytes, ring_sc[L] = ring_sc0[L] + u * kRingScBytes;
+  if (loop_st.loaded)
+    for (int i = 0; i < loop::kCoreLayers; ++i)
+      loop_ring_kv[i] = loop_ring_kv0[i] + u * kRingKvBytes, loop_ring_sc[i] = loop_ring_sc0[i] + u * kRingScBytes;
   for (int k = 0; k < kKvSlots; ++k) kvs[k] = kvs0[k].at(u);
   spec_use_slot(u);  // the draft module's windows, once bound
 }
 
 attn::Window Model::Impl::step_win(int L) const {
-  attn::Window w{ring_kv0[L], ring_sc0[L]};
+  const bool lp1 = loop_pass >= 1 && L >= loop::kCoreStart && L < loop::kCoreEnd && loop_ring_kv0[L - loop::kCoreStart];
+  attn::Window w{lp1 ? loop_ring_kv0[L - loop::kCoreStart] : ring_kv0[L],
+                 lp1 ? loop_ring_sc0[L - loop::kCoreStart] : ring_sc0[L]};
   if (nunits > 1) w.slot = in_d->slot, w.kv_stride = kRingKvBytes, w.sc_stride = kRingScBytes;
   return w;
 }
@@ -830,6 +854,11 @@ void Model::Impl::attention(int L, int R, int ctx, bool dumps, bool sub_in, Sink
   ops::allgather_attn_mix(ch, pack, R, ncomp, hc_chunks, attn::hc_chunks(0, kDim), qa, kvx, ckvf, cscf, amix, st);
   fork(sa);
   ops::mix_ranks(amix, R, w.hc_scale[0], w.hc_base[0], a_pre, a_post, a_comb, sa);
+  const loop::LayerLoRA* ll = active_loop_lora(L);
+  if (ll) {
+    loop::lora_add_bf16(qa, y, ll->wq_a, loop_st.lora_mid, R, st);
+    loop::lora_add_bf16(kvx, y, ll->wkv, loop_st.lora_mid, R, st);
+  }
   // window KV and compressed KV on the side; q_norm + wq_b (+ the indexer's wq_b) in one launch
   const float2* tab = L < 2 ? rope_plain : rope_yarn;
   const attn::Window win = step_win(L);
@@ -853,7 +882,16 @@ void Model::Impl::attention(int L, int R, int ctx, bool dumps, bool sub_in, Sink
     if (mh_on && ncomp == 2 && R > kDecodeRows) spec_copy_save(k, R, sb);  // copy drafts (spec.h): for the carries
   }
   const dsk::Fp8Seg qseg[2] = {{w.wqb, w.sqb, q, kQ}, {w.ix_wqb, w.ix_sqb, iqpre, kIdxQ}};
-  if (lx & 1) {
+  if (ll) {
+    dsk::rmsnorm(qa, w.q_norm, R, kQLora, kNormEps, o, oq, os, st, norm_nt(c8k, R));
+    if (wide) {
+      dsk::gemm_fp8_p(oq, os, R, qseg, idx_src(L) ? 2 : 1, kQLora, st);
+    } else {
+      dsk::gemv_fp8(oq, os, R, w.wqb, w.sqb, kQ, kQLora, q, c8k, st);
+      if (idx_src(L)) dsk::gemv_fp8(oq, os, R, w.ix_wqb, w.ix_sqb, kIdxQ, kQLora, iqpre, c8k, st);
+    }
+    loop::lora_add_bf16(q, o, ll->wq_b, loop_st.lora_mid, R, st);
+  } else if (lx & 1) {
     for (int r0 = 0; r0 < R; r0 += dsk::kLowRows) {
       const dsk::Fp8Seg g[2] = {{w.wqb, w.sqb, q + (size_t)r0 * kQ, kQ}, {w.ix_wqb, w.ix_sqb, iqpre + (size_t)r0 * kIdxQ, kIdxQ}};
       dsk::gemv_fp8_norm(qa + (size_t)r0 * kQLora, w.q_norm, kNormEps, std::min<int>(dsk::kLowRows, R - r0), g, idx_src(L) ? 2 : 1,
@@ -916,8 +954,9 @@ void Model::Impl::attention(int L, int R, int ctx, bool dumps, bool sub_in, Sink
   const int attn_sp = (R > kDecodeRows && wide_sp > 0)
                           ? (R >= 48 ? 1 : std::max(1, std::min(sp_max, (96 + R - 1) / R)))
                           : sp_max;
-  const bool fuse_o8 = (wide && !(wx & 2) && !(wide_fp4 & 16) && (wide_fp4 & 2) && w.wob_4) ||
-                       (!wide && !(lx & 2) && R <= kDecodeRows && w.woa_4);
+  static const bool wide_woa_fp8 = getenv("DSGB10_WIDE_WOA_FP8") && atoi(getenv("DSGB10_WIDE_WOA_FP8")) != 0;
+  const bool fuse_o8 = !ll && ((wide && !(wx & 2) && !(wide_fp4 & 16) && (((wide_fp4 & 2) && w.wob_4) || wide_woa_fp8)) ||
+                       (!wide && !(lx & 2) && R <= kDecodeRows && w.woa_4));
   attn::sparse_attn(U(q), pos_d, attn::WinBounds{}, R, tab, win, ckv, tk, kmax, w.sink,
                     fuse_o8 ? nullptr : U(o), attn_sp, attn::AttnScratch{po, pml, kMaxSplits}, st, true,
                     fuse_o8 ? o8q : nullptr, fuse_o8 ? o8s : nullptr);
@@ -929,13 +968,26 @@ void Model::Impl::attention(int L, int R, int ctx, bool dumps, bool sub_in, Sink
     int v = e ? atoi(e) : 0;
     return (v == 2 || v == 4) ? v : 0;
   }();
+  static const int attn_pipe_min = getenv("DSGB10_WIDE_ATTN_PIPE_MIN") ? atoi(getenv("DSGB10_WIDE_ATTN_PIPE_MIN")) : 64;
   static const int pipe_blocks = [] {
     const char* e = getenv("DSGB10_WIDE_PIPE_BLOCKS");
     int b = e ? atoi(e) : 12;
     return b < 1 ? 1 : b > 48 ? 48 : b;
   }();
   bool attn_ar_done = false;
-  if ((wx & 66) == 66) {  // exact wide: wo_a and wo_b with the 16-row kernels' sums, one read of the weights
+  if (ll) {
+    if (wide) dsk::gemm_woa_p(o, R, w.woa, w.soa, kOPart, kWoaK, kOGroupRows, loop_st.z_woa, nullptr, nullptr, st);
+    else dsk::gemv_woa(o, R, w.woa, w.soa, kOPart, kWoaK, kOGroupRows, loop_st.z_woa, cwoa, false, st, nullptr, nullptr);
+    loop::grouped_woa_lora_add(loop_st.z_woa, o, ll->wo_a, loop_st.lora_mid, R, st);
+    dsk::act_quant(loop_st.z_woa, R, kOPart, oq, os, st);
+    if (wide) {
+      const dsk::Fp8Seg bseg{w.wob, w.sob, part, kDim};
+      dsk::gemm_fp8_p(oq, os, R, &bseg, 1, kOPart, st);
+    } else {
+      dsk::gemv_fp8(oq, os, R, w.wob, w.sob, kDim, kOPart, part, c8, st);
+    }
+    loop::lora_add_bf16(part, loop_st.z_woa, ll->wo_b, loop_st.lora_mid, R, st);
+  } else if ((wx & 66) == 66) {  // exact wide: wo_a and wo_b with the 16-row kernels' sums, one read of the weights
     dsk::gemv_woa_rows(o, R, w.woa, w.soa, kOPart, kWoaK, kOGroupRows, nullptr, cwoa, st, oq, os);
     const dsk::Fp8Seg bseg{w.wob, w.sob, part, kDim};
     dsk::GemvCfg cb = c8;
@@ -959,7 +1011,7 @@ void Model::Impl::attention(int L, int R, int ctx, bool dumps, bool sub_in, Sink
   } else if (wide && (wide_fp4 & 2) && w.wob_4) {
     if (!fuse_o8) dsk::act_quant(o, R, kQ, o8q, o8s, st);
     dsk::gemm_woa_fp8_p(o8q, o8s, R, w.woa, w.soa, kOPart, kWoaK, kOGroupRows, oq, os, st, true);
-    if (attn_pipe >= 2 && attn_bulk && R >= 64) {
+    if (attn_pipe >= 2 && attn_bulk && R >= attn_pipe_min) {
       const int scols = kDim / attn_pipe;
       for (int c = 0; c < attn_pipe; ++c) {
         const int col0 = c * scols;
@@ -976,9 +1028,30 @@ void Model::Impl::attention(int L, int R, int ctx, bool dumps, bool sub_in, Sink
       dsk::gemm_mxf4_k64_p(oq, os, R, w.wob_4, w.sob_4, kDim, kOPart, part, st);
     }
   } else if (wide) {
-    dsk::gemm_woa_p(o, R, w.woa, w.soa, kOPart, kWoaK, kOGroupRows, nullptr, oq, os, st);
-    const dsk::Fp8Seg bseg{w.wob, w.sob, part, kDim};
-    dsk::gemm_fp8_p(oq, os, R, &bseg, 1, kOPart, st);
+    if (wide_woa_fp8) {
+      if (!fuse_o8) dsk::act_quant(o, R, kQ, o8q, o8s, st);
+      dsk::gemm_woa_fp8_p(o8q, o8s, R, w.woa, w.soa, kOPart, kWoaK, kOGroupRows, oq, os, st, false);
+    } else {
+      dsk::gemm_woa_p(o, R, w.woa, w.soa, kOPart, kWoaK, kOGroupRows, nullptr, oq, os, st);
+    }
+    if (attn_pipe >= 2 && attn_bulk && R >= attn_pipe_min) {
+      const int scols = kDim / attn_pipe;
+      for (int c = 0; c < attn_pipe; ++c) {
+        const int col0 = c * scols;
+        bf16* pbuf = part + (size_t)c * R * scols;
+        const dsk::Fp8Seg bseg{w.wob + (size_t)col0 * kOPart,
+                               w.sob + (size_t)(col0 / 32) * (kOPart / 32), pbuf, scols};
+        dsk::gemm_fp8_p(oq, os, R, &bseg, 1, kOPart, st);
+        CUDA_CHECK(cudaEventRecord(ev_pipe[c], st));
+        CUDA_CHECK(cudaStreamWaitEvent(sa, ev_pipe[c], 0));
+        ops::allreduce_bulk_hc_strip(ch, pbuf, false, true, R, col0, scols, scols, x, a_post, a_comb, a_pre, mid, yraw,
+                                     dumps ? sub : nullptr, pipe_blocks, sa);
+      }
+      attn_ar_done = true;
+    } else {
+      const dsk::Fp8Seg bseg{w.wob, w.sob, part, kDim};
+      dsk::gemm_fp8_p(oq, os, R, &bseg, 1, kOPart, st);
+    }
   } else {
     if (R <= kDecodeRows && w.woa_4) {
       if (!fuse_o8) dsk::act_quant(o, R, kQ, o8q, o8s, st);
@@ -1057,8 +1130,47 @@ void Model::Impl::l2pf(int win, int L, int R) {
 
 // ---- FFN ----------------------------------------------------------------------------------------
 
+void Model::Impl::loop_shared_expert(int L, int M, const bf16* y_in, const uint8_t* yq_in, const uint8_t* ys_in,
+                                     bf16* shout, const loop::LayerLoRA& ll, bool prefill_sp, int Q, int r0, int n) {
+  const LayerW& w = lw[L];
+  if (!prefill_sp && M <= kDecodeRows) {
+    dsk::gemv_fp8(yq_in, ys_in, M, w.moe.sh_w1, w.moe.sh_s1, kInterPart, kDim, loop_st.sh_g1, c8, st);
+    dsk::gemv_fp8(yq_in, ys_in, M, w.moe.sh_w3, w.moe.sh_s3, kInterPart, kDim, loop_st.sh_g3, c8, st);
+  } else {
+    const dsk::Fp8Seg sh13[2] = {{w.moe.sh_w1, w.moe.sh_s1, loop_st.sh_g1, kInterPart},
+                                 {w.moe.sh_w3, w.moe.sh_s3, loop_st.sh_g3, kInterPart}};
+    dsk::gemm_fp8_p(yq_in, ys_in, M, sh13, 2, kDim, st);
+  }
+  if (!prefill_sp) {
+    loop::lora_add_bf16(loop_st.sh_g1, y_in, ll.sh_w1, loop_st.lora_mid, M, st);
+    loop::lora_add_bf16(loop_st.sh_g3, y_in, ll.sh_w3, loop_st.lora_mid, M, st);
+  } else {
+    const int rk = ll.sh_w1.rank;
+    if (!ll.sh_w1.is_zero) {
+      if (n > 0) loop::lora_proj_a(y_in, ll.sh_w1, loop_st.lora_mid + (size_t)r0 * rk, n, st);
+      comm::allgather(ch, loop_st.lora_mid + (size_t)r0 * rk, loop_st.lora_mid_g, (size_t)Q * rk * 4, st);
+      loop::lora_add_b_bf16(loop_st.sh_g1, loop_st.lora_mid_g, ll.sh_w1, M, st);
+    }
+    if (!ll.sh_w3.is_zero) {
+      if (n > 0) loop::lora_proj_a(y_in, ll.sh_w3, loop_st.lora_mid + (size_t)r0 * rk, n, st);
+      comm::allgather(ch, loop_st.lora_mid + (size_t)r0 * rk, loop_st.lora_mid_g, (size_t)Q * rk * 4, st);
+      loop::lora_add_b_bf16(loop_st.sh_g3, loop_st.lora_mid_g, ll.sh_w3, M, st);
+    }
+  }
+  loop::swiglu_clamp_bf16(loop_st.sh_g1, loop_st.sh_g3, loop_st.sh_act, M * kInterPart, st);
+  dsk::act_quant(loop_st.sh_act, M, kInterPart, loop_st.sh_q, loop_st.sh_s, st);
+  if (!prefill_sp && M <= kDecodeRows) {
+    dsk::gemv_fp8(loop_st.sh_q, loop_st.sh_s, M, w.moe.sh_w2, w.moe.sh_s2, kDim, kInterPart, shout, c8, st);
+  } else {
+    const dsk::Fp8Seg sh2{w.moe.sh_w2, w.moe.sh_s2, shout, kDim};
+    dsk::gemm_fp8_p(loop_st.sh_q, loop_st.sh_s, M, &sh2, 1, kInterPart, st);
+  }
+  loop::lora_add_bf16(shout, loop_st.sh_act, ll.sh_w2, loop_st.lora_mid, M, st);
+}
+
 // On entry yraw holds hc_pre(mid, attn_pre) before ffn_norm.
 void Model::Impl::ffn(int L, int R, bool dumps, Sink* sink, int pos0) {
+  const loop::LayerLoRA* ll = active_loop_lora(L);
   const LayerW& w = lw[L];
   float* next_pm = pm[(L + 1) & 1];
   project(mid, L, 1, R);
@@ -1088,6 +1200,18 @@ void Model::Impl::ffn(int L, int R, bool dumps, Sink* sink, int pos0) {
     }
     dsk::moe_prefill(yq, ys, R, ridx, rwts, kExperts, w.moe, moe_pws, ymoe, sb, sh);
   };
+  if (ll) {
+    dsk::rmsnorm(yraw, w.ffn_norm, R, kDim, kNormEps, y, yq, ys, st, norm_nt(cgate, R));
+    if (wide) dsk::gemm_bf16_p(y, R, w.gate, kExperts, kDim, gl, st);
+    else dsk::gemv_bf16(y, R, w.gate, kExperts, kDim, gl, nullptr, cgate, false, st);
+    dsk::router_topk(gl, w.gate_bias, R, kExperts, ridx, rwts, kRouteScale, st);
+    bf16* shout = dsk::moe_prefill_shout(moe_pws, R, kExperts);
+    loop_shared_expert(L, R, y, yq, ys, shout, *ll, false, 0, 0, R);
+    dsk::MoePCfg mc;
+    mc.phases = 1 | 4 | 8 | 16;
+    dsk::moe_prefill(yq, ys, R, ridx, rwts, kExperts, w.moe, moe_pws, ymoe, st, mc);
+    goto ffn_after_moe;
+  }
   if (lx & 4) {  // exact: the fused gate of a step of at most 8 rows, in two groups
     for (int r0 = 0; r0 < R; r0 += dsk::kLowRows)
       dsk::gemv_bf16_norm(yraw + (size_t)r0 * kDim, w.ffn_norm, kNormEps, std::min<int>(dsk::kLowRows, R - r0), w.gate, kExperts, kDim,
@@ -1173,11 +1297,14 @@ void Model::Impl::ffn(int L, int R, bool dumps, Sink* sink, int pos0) {
       int b = e ? atoi(e) : 12;
       return b < 1 ? 1 : b > 48 ? 48 : b;
     }();
-    static const int wide_moe_bm = [] {
+    static const int wide_moe_bm_cfg = [] {
       const char* e = getenv("DSGB10_WIDE_MOE_BM");
-      int v = e ? atoi(e) : 64;
-      return (v == 16 || v == 32) ? v : 64;
+      if (!e || !*e) return 64;
+      if (std::strcmp(e, "auto") == 0) return -1;
+      int v = atoi(e);
+      return (v == 16 || v == 32 || v == -1) ? v : 64;
     }();
+    const int wide_moe_bm = wide_moe_bm_cfg < 0 ? (R <= 192 ? 16 : R <= 320 ? 32 : 64) : wide_moe_bm_cfg;
     const bool ffn_bulk_p = (wide_ar() && R >= ar_bulk_min(0)) || ((size_t)R * kDim * 4 + (size_t)R * ops::kMixStride * 4 > ch.cap);
     const bool do_pipe = wide_sh() && wide_pipe >= 2 && R >= wide_pipe_min && ffn_bulk_p && wide_ar2() && dsk::moe_prefill_fuses(R);
     if (do_pipe) {
@@ -1232,6 +1359,7 @@ void Model::Impl::ffn(int L, int R, bool dumps, Sink* sink, int pos0) {
     dsk::moe_routed(yq, ys, R, gl, w.gate_bias, kExperts, kRouteScale, w.moe, moe_ws, ymoe, mc, st, ridx, rwts, osess,
                     &in_d->rows, 0, in_d->tokens, in_d->pos, in_d->slot, in_d->sess, dsml_state, kMaxUnits);
   }
+ffn_after_moe:
   if (route_ring) k_route_copy<<<1, 128, 0, st>>>(ridx, in_d, L, route_ring);
   l2pf(1, L + 1, R);
   join(sa);  // the mixes
@@ -1382,6 +1510,7 @@ uint64_t Model::Impl::run_step(uint64_t n, int R, int ctx, uint32_t flags, Sink*
   // Golden checks run eagerly. Rank 0's dumps add no collectives, so the other ranks may still replay.
   uint32_t eager = flags & (kFlagInject | kFlagInjectSub | kFlagLogits);
   if (rank == 0 && sink) eager |= flags & kFlagDump;
+  if (loop_depth > 1 && loop_st.loaded) eager = 1;
   const int slot = (int)(n % ops::kOutSlots);
   CUDA_CHECK(cudaEventRecord(ev_beg[slot], st));
   const bool nh = (flags & kFlagNoHead) != 0;
@@ -1501,7 +1630,7 @@ static_assert(kVocabPart % kCertRowsCta == 0 && kMaxSessRows <= kCertRows, "cert
 // Block 0 clears the CTA mask and counts the step.
 __global__ void __launch_bounds__(1024) k_cert_lo(const float* C, const bf16* x, const float* B, int R, int vocab0,
                                                   float* xn, comm::ArgMax* cand, uint8_t* mask, uint32_t* stats,
-                                                  float bscale) {
+                                                  float bscale, const ops::StepIn* in_d, bool sampled) {
   __shared__ float sv[1024];
   __shared__ int si[1024];
   const int b = blockIdx.x, t = threadIdx.x;
@@ -1530,10 +1659,26 @@ __global__ void __launch_bounds__(1024) k_cert_lo(const float* C, const bf16* x,
   const float n = __int_as_float(si[0]);
   __syncthreads();
   const float* c = C + (size_t)b * kVocabPart;
+  bool use_gum = false;
+  float invT = 1.f;
+  uint64_t base = 0;
+  if (sampled && in_d) {
+    const ops::StepSamp& sp = in_d->samp[min(max(in_d->sess[b], 0), ops::kMaxSess - 1)];
+    if (sp.temperature > 0.f) {
+      use_gum = true;
+      invT = 1.f / sp.temperature;
+      base = ops::mix64(sp.seed) ^ ((uint64_t)(uint32_t)in_d->pos[b] * 0x9E3779B97F4A7C15ull);
+    }
+  }
+  const float nscale = n * invT * 1.0001f;
+  const float eps = use_gum ? fmaxf(2e-3f, 2e-3f * invT) : 1e-3f;
   float m = -INFINITY;
   int mi = INT_MAX;
   for (int i = t; i < kVocabPart; i += 1024) {
-    const float lo = c[i] - n * B[i];
+    const float score =
+        use_gum ? (c[i] * invT + ops::gumbel_noise(ops::mix64(base + (uint64_t)(vocab0 + i) * 0xD1B54A32D192ED03ull)))
+                : c[i];
+    const float lo = score - nscale * B[i];
     if (lo > m) m = lo, mi = vocab0 + i;
   }
   sv[t] = m, si[t] = mi;
@@ -1541,41 +1686,54 @@ __global__ void __launch_bounds__(1024) k_cert_lo(const float* C, const bf16* x,
   if (t == 0) {
     for (int i = 1; i < 1024; ++i)
       if (sv[i] > m || (sv[i] == m && si[i] < mi)) m = sv[i], mi = si[i];
-    cand[b] = comm::ArgMax{m - 1e-3f, mi};
+    cand[b] = comm::ArgMax{m - eps, mi};
   }
 }
-// Row b: with g[b].v the largest lower bound over the ranks, a vocabulary row whose upper bound coarse + xn B reaches
-// it may hold the argmax: its CTA's mask byte is set. Every logit of the row becomes -inf; the masked exact GEMV then
-// writes the surviving CTAs' logits. A forced step, or a threshold or norm that is not finite, sets every CTA.
+// Row b: with g[b].v the largest lower bound over the ranks, a vocabulary row whose upper bound reaches it may hold
+// the argmax (or Gumbel-max when DSGB10_CERT=2 and T > 0): its CTA's mask byte is set. Every logit of the row becomes
+// -inf; the masked exact GEMV then writes the surviving CTAs' logits. Bit-identical to the full BF16X head.
 __global__ void __launch_bounds__(1024) k_cert_mask(const float* C, const float* B, const float* xn,
                                                     const comm::ArgMax* g, int R, float* logits, uint8_t* mask,
                                                     uint32_t* stats, int force, const ops::StepIn* in_d, int vocab0,
-                                                    bool relax_ok) {
+                                                    bool relax_ok, bool sampled) {
   const int b = blockIdx.x, t = threadIdx.x;
   if (b >= R) return;
   const float T = g[b].v, n = xn[b];
   const bool forced = force > 0 && stats[0] % (uint32_t)force == 0;
-  const bool all = forced || !(fabsf(T) < INFINITY) || !(n < INFINITY);
   if (b == 0 && t == 0 && forced) stats[6] += 1;
+  bool use_gum = false;
+  float invT = 1.f;
+  uint64_t base = 0;
+  if (sampled && in_d) {
+    const ops::StepSamp& sp = in_d->samp[min(max(in_d->sess[b], 0), ops::kMaxSess - 1)];
+    if (sp.temperature > 0.f) {
+      use_gum = true;
+      invT = 1.f / sp.temperature;
+      base = ops::mix64(sp.seed) ^ ((uint64_t)(uint32_t)in_d->pos[b] * 0x9E3779B97F4A7C15ull);
+    }
+  }
+  const float nscale = n * invT * 1.0001f;
+  const float eps = use_gum ? fmaxf(2e-3f, 2e-3f * invT) : 1e-3f;
+  const bool all = forced || !(fabsf(T) < INFINITY) || !(n < INFINITY) || !(nscale < INFINITY);
   const float* c = C + (size_t)b * kVocabPart;
   float* l = logits + (size_t)b * kVocabPart;
   for (int i = t; i < kVocabPart; i += 1024) {
-    l[i] = relax_ok ? c[i] : -INFINITY;
-    if (all || !(c[i] + n * B[i] + 1e-3f < T)) mask[i / kCertRowsCta] = 1;
+    l[i] = (relax_ok && !use_gum) ? c[i] : -INFINITY;
+    const float score =
+        use_gum ? (c[i] * invT + ops::gumbel_noise(ops::mix64(base + (uint64_t)(vocab0 + i) * 0xD1B54A32D192ED03ull)))
+                : c[i];
+    if (all || !(score + nscale * B[i] + eps < T)) mask[i / kCertRowsCta] = 1;
   }
-  if (relax_ok && t == 0 && in_d && in_d->spec == ops::kSpecVerify && !in_d->sbatch && b + 1 < R) {
+  if (relax_ok && !use_gum && t == 0 && in_d && in_d->spec == ops::kSpecVerify && !in_d->sbatch && b + 1 < R) {
     const int d = in_d->tokens[b + 1];
     if (d >= vocab0 && d < vocab0 + kVocabPart) mask[(d - vocab0) / kCertRowsCta] = 1;
   }
 }
-// DSGB10_CERT_CHECK: row b's maximum and its lowest id in the certified logits against the full head's (l2). The token
-// is the best (max, lowest id) over the ranks, so the certified step gives the full head's token when on every rank
-// the two agree, or the full head's maximum of this rank is below the threshold g[b].v (a lower bound of some logit, so
-// this rank does not hold the winner under either head). Anything else counts in stats[2]; stats[7] counts the rows
-// where this rank's two maxima agree. Also the largest |coarse - exact| / (xn B) (stats[4], float bits), the CTAs set.
+// DSGB10_CERT_CHECK: row b's argmax (or Gumbel-max when sampled) in the certified logits against the full head's (l2).
 __global__ void __launch_bounds__(1024) k_cert_check(const float* logits, const float* l2, const float* C, const float* B,
                                                      const float* xn, int R, const uint8_t* mask, uint32_t* stats,
-                                                     const comm::ArgMax* g) {
+                                                     const comm::ArgMax* g, const ops::StepIn* in_d, int vocab0,
+                                                     bool sampled) {
   __shared__ float sv[1024], sw[1024], sr[1024];
   __shared__ int si[1024], sj[1024];
   const int b = blockIdx.x, t = threadIdx.x;
@@ -1593,6 +1751,17 @@ __global__ void __launch_bounds__(1024) k_cert_check(const float* logits, const 
     __syncthreads();
   }
   if (b >= R) return;
+  bool use_gum = false;
+  float invT = 1.f;
+  uint64_t base = 0;
+  if (sampled && in_d) {
+    const ops::StepSamp& sp = in_d->samp[min(max(in_d->sess[b], 0), ops::kMaxSess - 1)];
+    if (sp.temperature > 0.f) {
+      use_gum = true;
+      invT = 1.f / sp.temperature;
+      base = ops::mix64(sp.seed) ^ ((uint64_t)(uint32_t)in_d->pos[b] * 0x9E3779B97F4A7C15ull);
+    }
+  }
   const float* a = logits + (size_t)b * kVocabPart;
   const float* e = l2 + (size_t)b * kVocabPart;
   const float* c = C + (size_t)b * kVocabPart;
@@ -1600,8 +1769,12 @@ __global__ void __launch_bounds__(1024) k_cert_check(const float* logits, const 
   float m1 = -INFINITY, m2 = -INFINITY, rt = 0.f;
   int i1 = INT_MAX, i2 = INT_MAX;
   for (int i = t; i < kVocabPart; i += 1024) {
-    if (a[i] > m1) m1 = a[i], i1 = i;
-    if (e[i] > m2) m2 = e[i], i2 = i;
+    const float gn =
+        use_gum ? ops::gumbel_noise(ops::mix64(base + (uint64_t)(vocab0 + i) * 0xD1B54A32D192ED03ull)) : 0.f;
+    const float v1 = use_gum ? (a[i] > -INFINITY ? a[i] * invT + gn : -INFINITY) : a[i];
+    const float v2 = use_gum ? (e[i] * invT + gn) : e[i];
+    if (v1 > m1) m1 = v1, i1 = i;
+    if (v2 > m2) m2 = v2, i2 = i;
     rt = fmaxf(rt, fabsf(c[i] - e[i]) / (n * B[i]));
   }
   sv[t] = m1, si[t] = i1, sw[t] = m2, sj[t] = i2, sr[t] = rt;
@@ -1626,17 +1799,18 @@ void Model::Impl::cert_head(int R) {
   dsk::rmsnorm(yraw, norm_w, R, kDim, kNormEps, hfin, nullptr, nullptr, st);
   dsk::gemv_fp8w_f32(hfin, R, cert.h8, cert.h8s, kVocabPart, kDim, cert.clog, dsk::GemvCfg{2, 1, 8}, st);
   attn::launch(k_cert_lo, dim3(kCertRows), dim3(1024), 0, st, false, (const float*)cert.clog, (const bf16*)hfin,
-               (const float*)cert.B, R, kVocabPart * rank, cert.xn, cert.cand, cert.mask, cert.stats, cert.bscale);
+               (const float*)cert.B, R, kVocabPart * rank, cert.xn, cert.cand, cert.mask, cert.stats, cert.bscale,
+               (const ops::StepIn*)in_d, cert.sampled);
   comm::argmax_rows(ch, cert.cand, cert.gcand, kCertRows, st);  // COLLECTIVE: each row's threshold over the ranks
   attn::launch(k_cert_mask, dim3(kCertRows), dim3(1024), 0, st, false, (const float*)cert.clog, (const float*)cert.B,
                (const float*)cert.xn, (const comm::ArgMax*)cert.gcand, R, logits, cert.mask, cert.stats, cert.force,
-               (const ops::StepIn*)in_d, kVocabPart * rank, cert.relax_ok);
+               (const ops::StepIn*)in_d, kVocabPart * rank, cert.relax_ok, cert.sampled);
   dsk::gemv_bf16x_norm_masked(yraw, norm_w, kNormEps, R, head, kVocabPart, kDim, logits, chead, cert.mask, st);
   if (cert.check) {
     dsk::gemv_bf16x_norm(yraw, norm_w, kNormEps, R, head, kVocabPart, kDim, cert.logits2, nullptr, chead, st);
     attn::launch(k_cert_check, dim3(kCertRows), dim3(1024), 0, st, false, (const float*)logits, (const float*)cert.logits2,
                  (const float*)cert.clog, (const float*)cert.B, (const float*)cert.xn, R, (const uint8_t*)cert.mask,
-                 cert.stats, (const comm::ArgMax*)cert.gcand);
+                 cert.stats, (const comm::ArgMax*)cert.gcand, (const ops::StepIn*)in_d, kVocabPart * rank, cert.sampled);
   }
 }
 
@@ -1645,8 +1819,10 @@ void Model::Impl::cert_head(int R) {
 // <= ||x|| B[v]: Cauchy-Schwarz on the residual, and each kernel's fp32 sums within K 2^-21 sum |w x| of the true dot.
 void Model::Impl::cert_setup(const uint8_t* head_raw, const uint8_t* q, const uint8_t* s) {
   const char* e = getenv("DSGB10_CERT");
-  if (!e || atoi(e) == 0) return;
+  const int cm = e ? atoi(e) : 0;
+  if (cm == 0) return;
   cert.relax_ok = getenv("DSGB10_RELAX") != nullptr || getenv("DSGB10_RELAX_P") != nullptr;
+  cert.sampled = (cm >= 2) && !cert.relax_ok;
   double* acc = dalloc<double>((size_t)3 * kVocabPart);
   CUDA_CHECK(cudaMemsetAsync(acc, 0, (size_t)3 * kVocabPart * 8, st));
   dspark::head_fp8_bound(head_raw, q, s, acc, st);
@@ -1678,8 +1854,8 @@ void Model::Impl::cert_setup(const uint8_t* head_raw, const uint8_t* q, const ui
   cert.bscale = getenv("DSGB10_CERT_BSCALE") ? (float)atof(getenv("DSGB10_CERT_BSCALE")) : 1.f;
   if (!(cert.bscale >= 1.f)) die("model: DSGB10_CERT_BSCALE below 1");
   cert.on = true;
-  std::fprintf(stderr, "cert: rank %d: certified head on (FP8 coarse read; bound mean %.4f max %.4f; check %d force %d bscale %g relax_ok %d)\n",
-               rank, sum / kVocabPart, mx, (int)cert.check, cert.force, cert.bscale, (int)cert.relax_ok);
+  std::fprintf(stderr, "cert: rank %d: certified head on (FP8 coarse read; sampled %d; bound mean %.4f max %.4f; check %d force %d bscale %g relax_ok %d)\n",
+               rank, (int)cert.sampled, sum / kVocabPart, mx, (int)cert.check, cert.force, cert.bscale, (int)cert.relax_ok);
 }
 
 void Model::Impl::forward_rows(int R, int ctx, uint32_t flags, Sink* sink, int pos0) {
@@ -1688,22 +1864,63 @@ void Model::Impl::forward_rows(int R, int ctx, uint32_t flags, Sink* sink, int p
   ops::embed(embed, tok_d, R, x, pm[0], st);
   // Each sublayer starts from yraw, its input collapsed by the pre mix but not yet normed: the
   // all-reduce kernel ending the previous sublayer makes it; here only where the stream changed since.
-  for (int L = opt.first_layer; L < opt.n_layers; ++L) {
-    bool fresh = L == opt.first_layer;
-    if (inj && L > 0) {  // golden block inputs
-      inject(sink, L, "x", pos0, R, x, kHcDim * 2);
-      inject(sink, L, "pre_mix", pos0, R, pm[L & 1], kHc * 4);
-      fresh = true;
+  if (loop_depth >= 2 && loop_st.loaded && opt.first_layer == 0 && opt.n_layers == kLayers) {
+    loop_pass = 0;
+    for (int L = 0; L < loop_st.core_start; ++L) {
+      bool fresh = L == 0;
+      if (engram_layer(L) && store) {
+        engram_apply(L, R);
+        fresh = true;
+      }
+      if (fresh) attn::hc_pre(U(x), pm[L & 1], R, nullptr, U(yraw), nullptr, st);
+      attention(L, R, ctx, dumps, sub_in, sink, pos0);
+      ffn(L, R, dumps, sink, pos0);
     }
-    if (engram_layer(L) && store) {
-      engram_apply(L, R);
-      if (dumps) dump(sink, L, "engram_out", pos0, R, x, kHcDim * 2);
-      fresh = true;
+    CUDA_CHECK(cudaMemcpyAsync(loop_st.anchor_x, x, (size_t)R * kHcDim * 2, cudaMemcpyDeviceToDevice, st));
+    CUDA_CHECK(cudaMemcpyAsync(loop_st.anchor_pm, pm[loop_st.core_start & 1], (size_t)R * kHc * 4, cudaMemcpyDeviceToDevice, st));
+    for (int p = 0; p < loop_depth; ++p) {
+      loop_pass = p;
+      if (p > 0) {
+        if (p == loop_depth - 1 && loop_st.cd_omega != 0.f)
+          CUDA_CHECK(cudaMemcpyAsync(loop_st.s_prev, x, (size_t)R * kHcDim * 2, cudaMemcpyDeviceToDevice, st));
+        loop::entry_apply(x, loop_st.anchor_x, x, loop_st.entry_for_pass(p), loop_st, R, st);
+        CUDA_CHECK(cudaMemcpyAsync(pm[loop_st.core_start & 1], loop_st.anchor_pm, (size_t)R * kHc * 4, cudaMemcpyDeviceToDevice, st));
+        attn::hc_pre(U(x), pm[loop_st.core_start & 1], R, nullptr, U(yraw), nullptr, st);
+      }
+      for (int L = loop_st.core_start; L < loop_st.core_end; ++L) {
+        attention(L, R, ctx, dumps, sub_in, sink, pos0);
+        ffn(L, R, dumps, sink, pos0);
+      }
     }
-    if (mh_on && L >= kSpecLayer0) spec_hidden(L, R);  // DSpark's main_hidden: the layer's input stream
-    if (fresh) attn::hc_pre(U(x), pm[L & 1], R, nullptr, U(yraw), nullptr, st);
-    attention(L, R, ctx, dumps, sub_in, sink, pos0);
-    ffn(L, R, dumps, sink, pos0);
+    loop_pass = 0;
+    if (loop_st.cd_omega != 0.f) {
+      loop::loop_cd(x, x, loop_st.s_prev, loop_st.cd_omega, R, st);
+      attn::hc_pre(U(x), pm[loop_st.core_end & 1], R, nullptr, U(yraw), nullptr, st);
+    }
+    for (int L = loop_st.core_end; L < opt.n_layers; ++L) {
+      if (mh_on && L >= kSpecLayer0) spec_hidden(L, R);
+      attention(L, R, ctx, dumps, sub_in, sink, pos0);
+      ffn(L, R, dumps, sink, pos0);
+    }
+  } else {
+    loop_pass = 0;
+    for (int L = opt.first_layer; L < opt.n_layers; ++L) {
+      bool fresh = L == opt.first_layer;
+      if (inj && L > 0) {  // golden block inputs
+        inject(sink, L, "x", pos0, R, x, kHcDim * 2);
+        inject(sink, L, "pre_mix", pos0, R, pm[L & 1], kHc * 4);
+        fresh = true;
+      }
+      if (engram_layer(L) && store) {
+        engram_apply(L, R);
+        if (dumps) dump(sink, L, "engram_out", pos0, R, x, kHcDim * 2);
+        fresh = true;
+      }
+      if (mh_on && L >= kSpecLayer0) spec_hidden(L, R);  // DSpark's main_hidden: the layer's input stream
+      if (fresh) attn::hc_pre(U(x), pm[L & 1], R, nullptr, U(yraw), nullptr, st);
+      attention(L, R, ctx, dumps, sub_in, sink, pos0);
+      ffn(L, R, dumps, sink, pos0);
+    }
   }
   if (sc && R <= kDecodeRows) join(sc);
   // final norm (fused into the vocab-split head; yraw is the final collapse) and the sampling
@@ -1719,7 +1936,7 @@ void Model::Impl::forward_rows(int R, int ctx, uint32_t flags, Sink* sink, int p
   if (cert_cap) cert_head(R);  // stack4: a certified body of the one-session spec graph
   else if (R > kDecodeRows && headg) {
     static const bool head_gemm = !getenv("DSGB10_HEAD_GEMM") || atoi(getenv("DSGB10_HEAD_GEMM")) != 0;
-    if (head_gemm && head_coded && !dumps && !detail::g_xbody && R >= 32 && R <= 576) {
+    if (head_gemm && head_coded && !dumps && !detail::g_xbody && R >= 32 && R <= 640) {
       dsk::gemm_bf16x_head(yraw, norm_w, kNormEps, R, head, kVocabPart, kDim, logits, hfin, st);
     } else {
       static const bool headpre = getenv("DSGB10_HEADG") && atoi(getenv("DSGB10_HEADG")) >= 2;
@@ -1855,6 +2072,8 @@ bool Model::cert_stats(uint32_t out[8]) const {
   CUDA_CHECK(cudaMemcpy(out, d_->cert.stats, 32, cudaMemcpyDeviceToHost));
   return true;
 }
+void Model::set_loop_depth(int d) { d_->loop_depth = (d >= 2 && d_->loop_st.loaded) ? d : 1; d_->loop_pass = 0; }
+bool Model::loop_loaded() const { return d_->loop_st.loaded; }
 int Model::rank() const { return d_->rank; }
 cudaStream_t Model::stream() const { return d_->st; }
 

@@ -1129,7 +1129,7 @@ class Server {
       const fe::SubmitHeader& h = rq.h;
       const int n = (int)rq.prompt.size();
       bool ok = n >= 1 && n < o_.max_ctx && h.session_id != 0 && h.max_new_tokens >= 1 &&
-                rq.stop.size() <= (size_t)kMaxStop && rq.spans.empty() && !Io::cancelled(rq) &&
+                rq.stop.size() <= (size_t)kMaxStop && rq.spans.empty() && !(h.flags & fe::kFlagLoop) && !Io::cancelled(rq) &&
                 (h.temperature >= 0.f) && (h.top_p > 0.f && h.top_p <= 1.f) &&
                 !flying_.count(h.session_id) && !seen_sid.count(h.session_id);
       if (ok) {
@@ -1743,6 +1743,7 @@ class Server {
       if (R <= o_.small_rows && !ced && !img && step_ok) {
         all_pf = false;
         c.op = kCmdRows;
+        if (h.flags & fe::kFlagLoop) c.flags |= kCmdLoop;
         std::copy(prompt.begin() + pos, prompt.begin() + pos + R, c.tokens);
         issue(c);
         const uint64_t k = run_rows(m_, c);
@@ -1752,7 +1753,7 @@ class Server {
         S->w = std::max(S->w, pos + R + (m_.spec() ? std::max(dspark::draft_rows(), dspark::draft_rows_batch()) : 0));  // its draft's block keys
       } else {
         c.op = kCmdPrefill;
-        c.flags = (last ? kPfSample : 0) | (ced ? kPfCed : 0);
+        c.flags = (last ? kPfSample : 0) | (ced ? kPfCed : 0) | ((h.flags & fe::kFlagLoop) ? kCmdLoop : 0);
         const int rest = n - pos - R;
         c.next = rest > o_.small_rows || ((ced || !step_ok) && rest > 0) ? std::min(o_.prefill_rows, rest) : 0;
         for (int i = 0; i < c.n_snaps; ++i)
@@ -1889,10 +1890,16 @@ class Server {
   void run() {
     std::vector<Flight> fl;
     std::set<uint64_t> keep;
-    std::deque<Flight> later;  // big_slots: flights that need a big slot while every one is in this run
+    std::deque<Flight> later;  // big_slots / loop isolation
+    bool have_loop_mode = false, want_loop = false;
     while (fl.size() < slot_.size() && !rot_.empty()) {
       Flight f = std::move(rot_.front());
       rot_.pop_front();
+      const bool f_loop = (f.rq.h.flags & fe::kFlagLoop) != 0;
+      if (have_loop_mode && f_loop != want_loop) {
+        later.push_back(std::move(f));
+        continue;
+      }
       const auto it = sess_.find(f.rq.h.session_id);
       const int need = need_clamped(f.rq);
       const bool live = it != sess_.end() && it->second.slot >= 0 && fits(it->second.slot, need);
@@ -1902,6 +1909,7 @@ class Server {
       }
       f.paused_s += now_s() - f.t_paused;
       if (!live && !go(f, true, keep)) continue;
+      if (!have_loop_mode) { have_loop_mode = true; want_loop = f_loop; }
       keep.insert(f.rq.h.session_id);
       fl.push_back(std::move(f));
     }
@@ -1951,7 +1959,9 @@ class Server {
     c.ahead = 1;
     c.handle = S->h;
     c.snap_every = o_.snap_every;
-    c.spec = o_.spec;
+    const bool is_loop = (h.flags & fe::kFlagLoop) != 0;
+    if (is_loop) { c.flags |= kCmdLoop; c.ahead = 0; }
+    c.spec = is_loop ? 0 : o_.spec;
     c.spec_drafts = o_.spec_drafts;
     c.spec_thresh = o_.spec_thresh;
     std::copy(o_.spec_cost, o_.spec_cost + 3, c.spec_cost);
@@ -2003,7 +2013,8 @@ class Server {
   // drafts the last one left pauses, to go on alone. Each one's end (fe::k*), or kPaused / kTurn, in why.
   void decode_batch(std::vector<Flight>& fl, bool turns, std::vector<uint32_t>& why) {
     const int n = (int)fl.size();
-    const bool drafts = o_.spec && m_.spec() && n <= m_.spec_batch_rows() / 2 && n <= m_.spec_batch_entries();
+    const bool want_loop = (fl[0].rq.h.flags & fe::kFlagLoop) != 0;
+    const bool drafts = !want_loop && o_.spec && m_.spec() && n <= m_.spec_batch_rows() / 2 && n <= m_.spec_batch_entries();
     std::vector<BatchEntry> e(n);
     std::vector<Session*> S(n);
     for (int k = 0; k < n; ++k) {
@@ -2025,7 +2036,7 @@ class Server {
     c.op = drafts ? kCmdSpecBatch : kCmdBatch;
     c.n = n;
     c.slot = e[0].slot;
-    c.flags = o_.spec ? kBatchSolo : 0;
+    c.flags = (o_.spec && !want_loop ? kBatchSolo : 0) | (want_loop ? kCmdLoop : 0);
     if (drafts) {
       c.spec = 1;
       c.spec_drafts = o_.spec_drafts;

@@ -138,7 +138,14 @@ model::Ctl to_ctl(const Cmd& c) {
   return t;
 }
 
+struct LoopScope {
+  model::Model& m;
+  LoopScope(model::Model& m_, uint32_t fl) : m(m_) { m.set_loop_depth((fl & kCmdLoop) ? 2 : 1); }
+  ~LoopScope() { m.set_loop_depth(1); }
+};
+
 uint64_t run_prefill(model::Model& m, const Cmd& c) {
+  LoopScope _ls(m, c.flags);
   const std::vector<int> snaps(c.snaps, c.snaps + c.n_snaps);
   const uint64_t n =
       m.prefill(c.pos0, c.rows, (c.flags & kPfSample) ? &c.sp : nullptr, c.handle, snaps, (c.flags & kPfCed) != 0);
@@ -147,8 +154,9 @@ uint64_t run_prefill(model::Model& m, const Cmd& c) {
 }
 
 uint64_t run_rows(model::Model& m, const Cmd& c) {
+  LoopScope _ls(m, c.flags);
   uint64_t n;
-  if (m.spec()) {  // the rows go into the draft module's windows too
+  if (m.spec() && !(c.flags & kCmdLoop)) {  // the rows go into the draft module's windows too
     model::SpecCfg sc;
     sc.max_drafts = 0;
     sc.pos_end = c.pos0 + c.rows + 1;
@@ -467,6 +475,7 @@ DecodeEnd copy_loop(model::Model& m, const Cmd& c, Watchdog& wd, const OnSample&
 }  // namespace
 
 DecodeEnd decode_loop(model::Model& m, const Cmd& c, Watchdog& wd, const OnSample& on0) {
+  LoopScope _ls(m, c.flags);
   g_t_wait.clear(), g_t_late.clear(), g_t_launch.clear();
   // exact (DSGB10_BITS_LOG=FILE, measurement only, rank 0): every emitted token with the bits of its logit and of its
   // log-probability, and the step that computed it (mode, the step's rows, the row)
@@ -550,12 +559,16 @@ DecodeEnd decode_loop(model::Model& m, const Cmd& c, Watchdog& wd, const OnSampl
 
 std::vector<BatchEnd> batch_loop(model::Model& m, const Cmd& c, const std::vector<BatchEntry>& e, Watchdog& wd,
                                  const OnBatch& on) {
+  LoopScope _ls(m, c.flags);
   g_t_wait.clear(), g_t_late.clear(), g_t_launch.clear();
   const int n = (int)e.size(), slot0 = m.slot();
   std::vector<BatchEnd> end(n);
   // per entry: its steps launched, its row in the last step launched, sampling (live) or with its last
   // row still queued (ending)
+  const bool no_ahead = (c.flags & kCmdLoop) != 0;
   std::vector<int> launched(n, 0), last_row(n, -1);
+  std::vector<int32_t> next_tok(n);
+  for (int k = 0; k < n; ++k) next_tok[k] = e[k].token;
   std::vector<char> live(n, 1), ending(n, 0);
   auto may_run = [&](int k, int j) { return j <= e[k].max_new && e[k].pos0 + j < e[k].limit; };
   std::vector<int> pin;
@@ -588,7 +601,7 @@ std::vector<BatchEnd> batch_loop(model::Model& m, const Cmd& c, const std::vecto
         m.use_slot(e[k].slot);
         m.state_snap(e[k].handle, pos);
       }
-      b.tokens[r] = j == 0 ? e[k].token : -1 - last_row[k];  // the step before holds its row
+      b.tokens[r] = (j == 0 || no_ahead) ? next_tok[k] : -1 - last_row[k];  // the step before holds its row
       b.pos[r] = pos, b.slot[r] = e[k].slot, b.sess[r] = r, b.sp[r] = e[k].sp;
       s.ent[r] = k;
       last_row[k] = r;
@@ -606,7 +619,7 @@ std::vector<BatchEnd> batch_loop(model::Model& m, const Cmd& c, const std::vecto
     else live[k] = 0, end[k].fed = launched[k];
   };
   launch();
-  launch();  // queued behind the first, its tokens from the device
+  if (!no_ahead) launch();  // queued behind the first, its tokens from the device
   while (!q.empty()) {
     const Step s = q.front();
     q.pop_front();
@@ -635,13 +648,14 @@ std::vector<BatchEnd> batch_loop(model::Model& m, const Cmd& c, const std::vecto
         continue;
       }
       const int32_t t = o.row[r].token;
+      next_tok[k] = t;
       if (on) on(k, o, r);
       ++x.sampled;
       if (ctl_slot(o, e[k].slot)) stop(k, kEndCancel);
       else if (std::find(e[k].stop, e[k].stop + e[k].n_stop, t) != e[k].stop + e[k].n_stop) stop(k, kEndStop);
       else if (x.sampled >= e[k].max_new) stop(k, kEndLength);
       else if (ctl_pause(o)) stop(k, kEndPause);                // one that ends here ends, not pauses
-      else if (launched[k] <= x.sampled) stop(k, kEndContext);  // no room for its next step
+      else if (no_ahead ? !may_run(k, launched[k]) : launched[k] <= x.sampled) stop(k, kEndContext);  // no room for its next step
     }
     if ((c.flags & kBatchSolo) && n > 1) {  // one session left decoding: it pauses, for the drafts
       int left = 0, k1 = -1;

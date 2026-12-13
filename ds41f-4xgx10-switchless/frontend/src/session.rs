@@ -340,6 +340,20 @@ impl SessionTable {
         (plan, released)
     }
 
+    /// Allocate an isolated fresh session with no prefix reuse (for opt-in d=2 loop requests).
+    pub fn plan_fresh(&mut self, text: &str, tok: &Tokenizer, threads: usize) -> (Plan, Vec<u64>) {
+        self.clock += 1;
+        let sid = self.new_id();
+        let ids = tok.encode_parallel(text, threads);
+        let clock = self.clock;
+        self.sessions.insert(sid, Session {
+            text: String::new(), ids: Vec::new(), ends: Vec::new(), prompt_len: 0, prompt_ids_len: 0,
+            img_sigs: Vec::new(), busy: true, last_used: clock, t_used: unix_now(),
+        });
+        let released = self.evict(sid);
+        (Plan { session_id: sid, base_session_id: 0, reused: 0, ids, matched: 0, shared: 0, common: 0 }, released)
+    }
+
     /// Choose the session for an image request by matching expanded token ids and collision-free
     /// image span signatures `(start, rows, hash)`. Text-only sessions may be forked (reusing a
     /// shared system prompt prefix before the first image), never overwritten in place.

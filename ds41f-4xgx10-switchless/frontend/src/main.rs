@@ -125,6 +125,7 @@ fn serve(args: &[String]) {
     }
     let cfg = ServerConfig {
         model_name: opt(args, "--model-name").unwrap_or_else(|| "deepseek-v4.1-flash-uncensored".into()),
+        loop_alias: args.iter().any(|a| a == "--loop-alias"),
         api_key,
         max_tokens_cap: parse_opt(args, "--max-tokens", 32768u32),
         prediction: args.iter().any(|a| a == "--prediction"),
@@ -134,6 +135,9 @@ fn serve(args: &[String]) {
         default_thinking: default_thinking(args),
         default_temperature: parse_opt(args, "--temperature", 1.0f32),
         default_top_p: parse_opt(args, "--top-p", 0.95f32),
+        thinking_budget: parse_opt(args, "--thinking-budget", 0u32),
+        thinking_reserve: parse_opt(args, "--thinking-reserve", 0u32),
+        thinking_reserve_min: parse_opt(args, "--thinking-reserve-min", 2048u32),
         loop_guard: if args.iter().any(|a| a == "--no-loop-guard") { None } else { Some(Default::default()) },
         tokenize_threads: parse_opt(args, "--tokenize-threads", 8usize).max(1),
         dump_dir: opt(args, "--dump-dir").map(Into::into),

@@ -286,7 +286,8 @@ class Draft {
     int n;             // entries in the pass, 1..kWideEnts (more than kBatchEnts: the wide pass)
     const int* tok;    // device: entry k's token at tok[k * tok_stride]
     int tok_stride;    // in ints
-    const int* slot;   // device [kDraft * n]: each row's session slot
+    const int* slot;   // device [nd * n]: each row's session slot
+    int nd = 0;        // Wave 12: dynamic batch draft rows (0 = draft_rows_batch(), else 1..draft_rows_batch())
   };
   void enable_batch();
   // Wave 7A-4: one-pass wide accept over rows [0, rows) of main_hidden into each row's slot[r] at pos[r] (< 0 skipped).
@@ -338,7 +339,7 @@ class Draft {
   // mix() over a batch pass's rows, in the batch buffers (hc_project's rows per CTA group and hc_mix's CTA per
   // row keep every row's arithmetic its own)
   void draft_batch_wide(const BatchPass& p, cudaStream_t s);        // wide64: more than kBatchEnts entries
-  void draft_batch_head(const BatchPass& p, int R, cudaStream_t s);  // a pass's head, Markov chains, confidence
+  void draft_batch_head(const BatchPass& p, int R, int ndb, cudaStream_t s);  // a pass's head, Markov chains, confidence
   void bmix(const uint16_t* x, int rows, const float* fn, const float* fn_all, const float* scale, const float* base,
             const uint16_t* norm, cudaStream_t s);
   attn::Window win(int b, const int* slot) const;  // the current slot's, or through a step's table
