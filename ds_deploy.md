@@ -117,6 +117,8 @@ engines:
     pico_big_slots: 1
     pico_wide_rows: 640
     pico_hairpin: true
+    pico_min_session_store_gib: 8
+    pico_session_store_gib: 8
     nccl_ib_subnet_prefix_len_from_ring: true
 ```
 

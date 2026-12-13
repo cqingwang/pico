@@ -43,6 +43,7 @@ CF_MLP_FILE="${CF_MLP_FILE:-$ROOT/cfmlp_wave12.bin}"
 CF_MLP_LOSSLESS_FILE="${CF_MLP_LOSSLESS_FILE:-$HOME/cfmlp_cml.bin}"
 LOOP_ADAPTER_DIR="${LOOP_ADAPTER_DIR:-$DATA_DIR/adapters/r5a/checkpoints/r5a-000300}"
 MAX_CTX="${MAX_CTX:-1048576}"
+PICO_SESSION_STORE_GIB="${PICO_SESSION_STORE_GIB:-12}"
 SLOTS="${SLOTS:-126}"
 BIG_SLOTS="${BIG_SLOTS:-1}"
 WIDE_ROWS="${WIDE_ROWS:-640}"
@@ -71,7 +72,8 @@ test -s "$API_KEY_FILE" || { echo "ERROR: Missing API key at $API_KEY_FILE"; exi
 
 # Common lossless core flags
 ARGS=(
-  "--max-ctx" "$MAX_CTX" "--slots" "$SLOTS" "--big-slots" "$BIG_SLOTS"
+  "--max-ctx" "$MAX_CTX" "--session-gib" "$PICO_SESSION_STORE_GIB"
+  "--slots" "$SLOTS" "--big-slots" "$BIG_SLOTS"
   "--setenv" "DSGB10_BUDGET=1" "--setenv" "DSGB10_DRAFT1=6" "--setenv" "DSGB10_WIDE=$WIDE_ROWS"
   "--setenv" "DSGB10_BATCH_PREFILL=1024,4" "--setenv" "DSGB10_BATCH_PREFILL_WAIT_MS=6,5,35"
   "--draft-head4" "--draft-markov8" "--setenv" "DSGB10_HEAD4_C1=1"
